@@ -82,12 +82,12 @@ class LFSRWBTop(Module):
             o_err_o=self.err_o
         )
         
-        # Adicionar arquivos fonte SystemVerilog do LFSR PRBS
-        platform.add_source("src/lfsr_wb_top.sv", language="systemverilog")
-        platform.add_source("src/wb_slave.sv", language="systemverilog")
-        platform.add_source("src/lfsr_top.sv", language="systemverilog")
-        platform.add_source("src/register_bank.sv", language="systemverilog")
-        platform.add_source("src/lfsr_prbs.sv", language="systemverilog")
+        # Adicionar arquivos fonte SystemVerilog do LFSR PRBS (Caminhos Atualizados)
+        platform.add_source("rtl/lfsr_wb_top.sv", language="systemverilog")
+        platform.add_source("rtl/bus/wb_slave.sv", language="systemverilog")
+        platform.add_source("rtl/tx/lfsr_top.sv", language="systemverilog")
+        platform.add_source("rtl/bus/register_bank.sv", language="systemverilog")
+        platform.add_source("rtl/tx/lfsr_prbs.sv", language="systemverilog")
 
 # IOs ----------------------------------------------------------------------------------------------
 
