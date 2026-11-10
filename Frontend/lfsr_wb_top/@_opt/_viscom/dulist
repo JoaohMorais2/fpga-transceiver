@@ -1,0 +1,7 @@
+1 22 lfsr_wb_top_tb_sv_unit 4 fast 63 C:/Users/joao.nascimento/Documents/gerBITS/Frontend/lfsr_wb_top 0 0 0 0 6 0
+1 8 wb_slave 4 fast 63 C:/Users/joao.nascimento/Documents/gerBITS/Frontend/lfsr_wb_top 0 0 131072 0 249 0
+1 13 register_bank 4 fast 63 C:/Users/joao.nascimento/Documents/gerBITS/Frontend/lfsr_wb_top 0 0 0 0 137 0
+1 9 lfsr_prbs 4 fast 63 C:/Users/joao.nascimento/Documents/gerBITS/Frontend/lfsr_wb_top 0 0 131072 0 2020 0
+1 8 lfsr_top 4 fast 63 C:/Users/joao.nascimento/Documents/gerBITS/Frontend/lfsr_wb_top 0 0 131072 0 2209 0
+1 11 lfsr_wb_top 4 fast 63 C:/Users/joao.nascimento/Documents/gerBITS/Frontend/lfsr_wb_top 0 0 262144 0 2544 0
+1 14 lfsr_wb_top_tb 4 fast 63 C:/Users/joao.nascimento/Documents/gerBITS/Frontend/lfsr_wb_top 0 0 262144 0 2883 0

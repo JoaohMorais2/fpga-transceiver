@@ -1,0 +1,207 @@
+m255
+K4
+z2
+!s12c _opt
+Z0 !s99 nomlopt
+!s11f vlog 2025.2 2025.05, May 31 2025
+13
+!s112 1.1
+!i10d 8192
+!i10e 25
+!i10f 100
+cModel Technology
+Z1 dC:/Users/joao.nascimento/Documents/gerBITS/Frontend
+T_opt
+!i145 1
+!i144 0
+!s110 1794341650
+VmdD4>m>9DD4VI?`P7_^7e2
+04 14 4 work lfsr_wb_top_tb fast 0
+=1-345a60dbb956-6af37b11-2af-c58
+R0
+!s12f OEM100
+!s12b OEM100
+!s124 OEM10U6 
+!s135 nogc
+o-quiet -auto_acc_if_foreign -work work
+tCvgOpt 0 defaultOptions 1107585188
+n@_opt
+OL;O;2025.2;82
+vlfsr_prbs
+Z2 2src/lfsr_prbs.sv|src/lfsr_top.sv|src/lfsr_wb_top.sv|src/register_bank.sv|src/wb_slave.sv
+Z3 DXx6 sv_std 3 std 0 22 @5XbY]_OacJl=`ToSm<M^0
+Z4 !s110 1794341648
+!i10b 1
+!s100 XkR6O[cS^5gVKH;L9@e:l0
+I6J2:OzeHdR^a19JU=;_oc2
+S1
+R1
+w1793934842
+8src/lfsr_prbs.sv
+Fsrc/lfsr_prbs.sv
+!i122 0
+L0 3 240
+Z5 VDg1SIo80bB@j0V0VzS_@n1
+Z6 OL;L;2025.2;82
+r1
+!s85 0
+31
+Z7 !s108 1794341648.000000
+Z8 !s107 src/wb_slave.sv|src/register_bank.sv|src/lfsr_wb_top.sv|src/lfsr_top.sv|src/lfsr_prbs.sv|
+Z9 !s90 src/lfsr_prbs.sv|src/lfsr_top.sv|src/lfsr_wb_top.sv|src/register_bank.sv|src/wb_slave.sv|
+!i113 0
+Z10 o-L mtiAvm -L mtiRnm -L mtiOvm -L mtiUvm -L mtiUPF -L infact
+Z11 tCvgOpt 0 defaultOptions 1085333592
+vlfsr_top
+R2
+R3
+R4
+!i10b 1
+!s100 4]ZLmI;kB@W8AG@TlFdo30
+I0bScKn1Okdego?nGYflF]2
+S1
+R1
+w1793974493
+8src/lfsr_top.sv
+Fsrc/lfsr_top.sv
+!i122 0
+L0 6 58
+R5
+R6
+r1
+!s85 0
+31
+R7
+R8
+R9
+!i113 0
+R10
+R11
+vlfsr_wb_top
+R2
+R3
+R4
+!i10b 1
+!s100 Q4JdJ7^5f8nJ4=^XS1`lI2
+I=oIS63^2m204gNHZUik^>1
+S1
+R1
+w1793974548
+8src/lfsr_wb_top.sv
+Fsrc/lfsr_wb_top.sv
+!i122 0
+L0 6 87
+R5
+R6
+r1
+!s85 0
+31
+R7
+R8
+R9
+!i113 0
+R10
+R11
+vlfsr_wb_top_tb
+Z12 2tb\lfsr_wb_top_tb.sv
+R3
+DXx4 work 22 lfsr_wb_top_tb_sv_unit 0 22 ??Ro]25nQEP`oJWE=;iV=0
+R4
+R5
+r1
+!s85 0
+!i10b 1
+!s100 T1@:gniHAl=zineZizoHM0
+ILDNI^G12;9d0A6[16c>Uh0
+!s105 lfsr_wb_top_tb_sv_unit
+S1
+R1
+Z13 w1794341305
+Z14 8tb\lfsr_wb_top_tb.sv
+Z15 Ftb\lfsr_wb_top_tb.sv
+!i122 1
+L0 12 208
+R6
+31
+R7
+Z16 !s107 tb\\lfsr_wb_top_tb.sv|
+Z17 !s90 -sv|tb\lfsr_wb_top_tb.sv|
+!i113 0
+Z18 o-sv -L mtiAvm -L mtiRnm -L mtiOvm -L mtiUvm -L mtiUPF -L infact
+R11
+Xlfsr_wb_top_tb_sv_unit
+R12
+R3
+R4
+V??Ro]25nQEP`oJWE=;iV=0
+r1
+!s85 0
+!i10b 1
+!s100 <?2cYTfZ>=]U:Dn>E[gV=0
+I??Ro]25nQEP`oJWE=;iV=0
+!i103 1
+S1
+R1
+R13
+R14
+R15
+!i122 1
+L0 7 0
+R6
+31
+R7
+R16
+R17
+!i113 0
+R18
+R11
+vregister_bank
+R2
+R3
+R4
+!i10b 1
+!s100 >>FPc@P^nnO>j=KCRPFn92
+I0gB09::TQ>U1eIDXIanWg1
+S1
+R1
+w1793974170
+8src/register_bank.sv
+Fsrc/register_bank.sv
+!i122 0
+L0 6 75
+R5
+R6
+r1
+!s85 0
+31
+R7
+R8
+R9
+!i113 0
+R10
+R11
+vwb_slave
+R2
+R3
+R4
+!i10b 1
+!s100 mh^hCVH3C1f9E4MjA[oj^2
+I_[@AVoARzSoKRZKOJN0M:3
+S1
+R1
+w1793128437
+8src/wb_slave.sv
+Fsrc/wb_slave.sv
+!i122 0
+L0 5 140
+R5
+R6
+r1
+!s85 0
+31
+R7
+R8
+R9
+!i113 0
+R10
+R11

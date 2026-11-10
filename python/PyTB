@@ -1,0 +1,35 @@
+import os
+
+def exportar_golden_vectors_lfsr7(caminho_pasta="", nome_arquivo="golden_vectors_prbs7.txt"):
+    # Estado inicial (seed) exato do seu bloco
+    estado = [1, 0, 1, 0, 1, 0, 1] 
+    periodo_maximo = 127 # O período máximo de um PRBS-7
+    
+    # Monta o caminho completo de forma inteligente
+    if caminho_pasta:
+        os.makedirs(caminho_pasta, exist_ok=True) # Cria a pasta se ela não existir
+        caminho_completo = os.path.join(caminho_pasta, nome_arquivo)
+    else:
+        caminho_completo = nome_arquivo
+        
+    with open(caminho_completo, 'w') as f:
+        for _ in range(periodo_maximo):
+            # Formata o estado atual como uma string binária contínua
+            estado_binario = "".join(str(b) for b in estado)
+            
+            # Escreve a linha no arquivo
+            f.write(f"{estado_binario}\n")
+            
+            # Operação XNOR entre o 7º bit e o 6º bit
+            feedback = int(not(estado[6] ^ estado[5]))
+            
+            # Desloca o registrador para a direita e insere o novo bit calculado
+            estado.insert(0, feedback)
+            estado.pop()
+            
+    # Mostra exatamente onde o arquivo foi salvo no seu computador
+    print(f"Sucesso! {periodo_maximo} vetores exportados para: {os.path.abspath(caminho_completo)}")
+
+
+diretorio_destino = r"C:\Users\joao.nascimento\Documents\gerBITS\Frontend"
+exportar_golden_vectors_lfsr7(caminho_pasta=diretorio_destino)
