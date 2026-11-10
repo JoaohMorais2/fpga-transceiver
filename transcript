@@ -1,0 +1,56 @@
+# //  Questa Altera Starter FPGA Edition-64
+# //  Version 2025.2 win64 May 31 2025
+# //
+# // Unpublished work. Copyright 2025 Siemens
+# //
+# // This material contains trade secrets or otherwise confidential information
+# // owned by Siemens Industry Software Inc. or its affiliates (collectively,
+# // "SISW"), or its licensors. Access to and use of this information is strictly
+# // limited as set forth in the Customer's applicable agreements with SISW.
+# //
+# // This material may not be copied, distributed, or otherwise disclosed outside
+# // of the Customer's facilities without the express written permission of SISW,
+# // and may not be used in any way not expressly authorized by SISW.
+# //
+# ** Note: (vsim-220) 'modelsim.ini' is used as the ini file.
+# vsim lfsr_wb_top_tb 
+# Start time: 18:56:22 on Nov 10,2026
+# ** Note: (vsim-8009) Loading existing optimized design _opt1
+# Loading sv_std.std
+# Loading work.lfsr_wb_top_tb_sv_unit(fast)
+# Loading work.lfsr_wb_top_tb(fast)
+env ..
+# sim:/lfsr_wb_top_tb
+run
+# ---------------------------------------------------------
+# [CPU] Starting lfsr_wb_top testbench (VIRTUS Protocol)...
+# ---------------------------------------------------------
+run -continue
+run -all
+# [CPU] Enabling computation (START LFSR)...
+# .. 105: WB WRITE (adr: 0x00000001, data: 0x00000001)
+# .. 155: WRITE ACK
+# [CPU] Starting polling status loop...
+# .. 325: WB READ (adr: 0x00000002)
+# .. 366: Got ACK
+# .. 366: Received data: 0x00000001
+# ---------------------------------------------------------
+# [CPU] Lote Pronto! (Status lido: 0x00000001)
+# .. 385: WB READ (adr: 0x00000000)
+# .. 426: Got ACK
+# .. 426: Received data: 0xb0ebcfbf
+# [CPU] -> Dado PRBS resgatado: 0xb0ebcfbf
+# ---------------------------------------------------------
+# [CPU] Hardware acusou Finish (Fim do polinomio).
+# [CPU] Verificando protecao do barramento (Endereço invalido 5)...
+# .. 445: WB READ (adr: 0x00000005)
+# .. 466: Got ERR
+# ---------------------------------------------------------
+# [CPU] Testbench concluido com sucesso!
+# ---------------------------------------------------------
+# ** Note: $finish    : tb/lfsr_wb_top_tb.sv(216)
+#    Time: 475 ns  Iteration: 1  Instance: /lfsr_wb_top_tb
+# 1
+# Break at tb/lfsr_wb_top_tb.sv line 216
+# End time: 18:56:48 on Nov 10,2026, Elapsed time: 0:00:26
+# Errors: 0, Warnings: 0

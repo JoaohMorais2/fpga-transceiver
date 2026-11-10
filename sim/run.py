@@ -5,10 +5,10 @@
 import os
 
 # Block Name
-block = "lfsr_prbs"
+block = "lfsr_wb_top"
 
-# Folders for the files
-src_dir = "src"
+# Folders for the files (Atualizado para a nova estrutura)
+src_dirs = ["rtl", "rtl/tx", "rtl/bus"]
 tb_dir = "tb"
 
 # Library creation and mapping in ModelSim
@@ -17,14 +17,15 @@ def setup_library(block):
     os.system(f"vlib {block}")
     os.system(f"vmap work {block}")
 
-# Compilation of RTL files (src)
-def compile_rtl(src_dir):
-    print(f"[INFO] Compiling RTL files in folder {src_dir}...")
-    if os.path.exists(src_dir):
-        os.system(f"vlog {src_dir}/*.sv")
-    else:
-        print(f"[ERROR] Folder {src_dir} does not exist.")
-        exit(1)
+# Compilation of RTL files (Adaptado para compilar múltiplas pastas)
+def compile_rtl(src_dirs):
+    for d in src_dirs:
+        print(f"[INFO] Compiling RTL files in folder {d}...")
+        if os.path.exists(d):
+            os.system(f"vlog {d}/*.sv")
+        else:
+            print(f"[ERROR] Folder {d} does not exist.")
+            exit(1)
 
 # Removal of old files
 def cleanup(block):
@@ -50,16 +51,16 @@ def run_simulation_console(block):
     os.system(f"vsim -c -do \"run -all\" {block}_tb")
 
 # Running the simulation with graphical interface
-#def run_simulation_gui(block):
-#    print(f"[INFO] Running simulation with graphical interface...")
-#    os.system(f"vsim {block}_tb")
-#    os.system(f"add wave -r {block}_tb/*")
+def run_simulation_gui(block):
+    print(f"[INFO] Running simulation with graphical interface...")
+    os.system(f"vsim {block}_tb")
+    os.system(f"add wave -r {block}_tb/*")
 
 # Main flow
 def main():
     print("[INFO] Starting the simulation flow...")
     setup_library(block)
-    compile_rtl(src_dir)
+    compile_rtl(src_dirs)
     cleanup(block)
     compile_testbench(tb_dir, block)
     run_simulation_console(block)

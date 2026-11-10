@@ -1,0 +1,1 @@
+C:/altera/25.1std/questa_fse/win64/VisualizerRls/bin/viscom.exe -nolock -quiet -jmem_size 934320 work.lfsr_wb_top_tb -quiet -auto_acc_if_foreign -work work -allow_unnamed -o _opt -id 1-345a60dbb956-6af39037-35c-4584
