@@ -82,12 +82,22 @@ class LFSRWBTop(Module):
             o_err_o=self.err_o
         )
         
+<<<<<<< HEAD
         # Adicionar arquivos fonte SystemVerilog do LFSR PRBS (Caminhos Atualizados)
         platform.add_source("rtl/lfsr_wb_top.sv", language="systemverilog")
         platform.add_source("rtl/bus/wb_slave.sv", language="systemverilog")
         platform.add_source("rtl/tx/lfsr_top.sv", language="systemverilog")
         platform.add_source("rtl/bus/register_bank.sv", language="systemverilog")
         platform.add_source("rtl/tx/lfsr_prbs.sv", language="systemverilog")
+=======
+        # Adicionar arquivos fonte SystemVerilog do LFSR PRBS
+        
+        platform.add_source("../rtl/bus/wb_slave.sv", language="systemverilog")
+        platform.add_source("../rtl/tx/lfsr_top.sv", language="systemverilog")
+        platform.add_source("../rtl/bus/register_bank.sv", language="systemverilog")
+        platform.add_source("../rtl/tx/lfsr_prbs.sv", language="systemverilog")
+        platform.add_source("../rtl/lfsr_wb_top.sv", language="systemverilog")
+>>>>>>> 039e617 (ajustado path do codigo litex para os da nova organização de diretórios)
 
 # IOs ----------------------------------------------------------------------------------------------
 
