@@ -3,7 +3,7 @@
 module lfsr_prbs #(
     parameter int PRBS_ORDER    = 7, 
     parameter int PARALLEL_BITS = 32, 
-    parameter logic [PRBS_ORDER-1:0] SEED = '0 
+    parameter logic [PRBS_ORDER-1:0] SEED = (1 << (PRBS_ORDER - 1))
 )(
     input  logic                     clk,
     input  logic                     rst_n,    
@@ -25,7 +25,7 @@ module lfsr_prbs #(
     // Para PRBS > 64, o ciclo na pr�tica humana nunca termina, evitamos overflow na compila��o
     assign prbs_period = (PRBS_ORDER < 64) ? ((64'b1 << PRBS_ORDER) - 1) : 64'hFFFFFFFFFFFFFFFF;
 
-    // L�gica Sequencial 
+// Lógica Sequencial 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             lfsr_ff     <= SEED;
@@ -35,15 +35,16 @@ module lfsr_prbs #(
             bit_counter <= '0;
         end else begin
             if (i_enable) begin
-                lfsr_ff     <= temp_state;
                 o_valid     <= 1'b1;
                 o_prbs_data <= prbs_nx;
                 
-                // Controle da flag de Finish
+                // Controle da flag de Finish e Reset da Semente para o próximo ciclo
                 if (bit_counter + PARALLEL_BITS >= prbs_period) begin
+                    lfsr_ff     <= SEED; // <-- CORREÇÃO: Restaura a SEED ao fechar o ciclo!
                     o_finish    <= 1'b1;
-                    bit_counter <= '0; // Reseta o ciclo estat�stico
+                    bit_counter <= '0;   // Reseta o ciclo estatístico
                 end else begin
+                    lfsr_ff     <= temp_state;
                     o_finish    <= 1'b0;
                     bit_counter <= bit_counter + PARALLEL_BITS;
                 end

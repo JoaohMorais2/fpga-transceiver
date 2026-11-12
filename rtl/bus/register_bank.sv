@@ -9,8 +9,8 @@ module register_bank #(
 )(
     // --- Interface com o Processador (CPU / Wishbone Shim) ---
     input  logic                  i_clk,
-    input  logic                  i_rst_n, // Recomendado adicionar para limpar a memória
-    input  logic                  i_valid, // NOVO SINAL: Indica requisição válida do SoC
+    input  logic                  i_rst_n,
+    input  logic                  i_valid,
     input  logic                  i_w_r,   // 1: Escrita (Write), 0: Leitura (Read)
     input  logic [ADDR_WIDTH-1:0] i_addr,
     input  logic [DATA_WIDTH-1:0] i_data,
@@ -28,15 +28,16 @@ module register_bank #(
     localparam integer ADDR_CONFIG = 1; 
     localparam integer ADDR_STATUS = 2; 
 
-    // O array de memória inicializado
     logic [DATA_WIDTH-1:0] mem [0:2];
 
     // --- Lógica Combinacional ---
-    // A CPU lê continuamente o endereço solicitado
     assign o_data = mem[i_addr];
 
-    // Hardware roda se: Enable (Bit 0 do CONFIG) == 1 E Done (Bit 0 do STATUS) == 0
-    assign o_lfsr_run = mem[ADDR_CONFIG][0] && !mem[ADDR_STATUS][0];
+    // O LFSR só avança se:
+    // 1. Estiver habilitado (CONFIG[0] == 1)
+    // 2. O lote anterior já tiver sido lido pela CPU (STATUS[0]/Done == 0)
+    // 3. Não estiver entregando um lote válido neste exato ciclo (!i_prbs_valid evita gerar 2 lotes seguidos)
+    assign o_lfsr_run = mem[ADDR_CONFIG][0] && !mem[ADDR_STATUS][0] && !i_prbs_valid;
 
     // --- Lógica Sequencial de Atualização ---
     always_ff @(posedge i_clk or negedge i_rst_n) begin
@@ -46,28 +47,31 @@ module register_bank #(
             mem[ADDR_STATUS] <= '0;
         end
         else begin
-            // 1. Acesso da CPU (Prioridade Externa)
+            // 1. Acesso da CPU
             if (i_valid) begin
                 if (i_w_r) begin
-                    // CPU está a escrever
                     mem[i_addr] <= i_data;
+                    // Se a CPU está ligando o IP (escrevendo Enable=1 no CONFIG), limpa o STATUS antigo
+                    if (i_addr == ADDR_CONFIG && i_data[0]) begin
+                        mem[ADDR_STATUS] <= '0;
+                    end
                 end
                 else if (i_addr == ADDR_DATA) begin
-                    // CPU está a ler o DATA: Aciona o Auto-Clear do Done (preservando o Finish)
+                    // Auto-Clear do bit Done (Bit 0) ao ler ADDR_DATA, preservando o Finish (Bit 1)
                     mem[ADDR_STATUS] <= {mem[ADDR_STATUS][31:2], mem[ADDR_STATUS][1], 1'b0};
                 end
             end
 
             // 2. Atualização pelo Hardware (LFSR)
-            // Se o gerador entregou um lote válido E estava autorizado
-            if (i_prbs_valid && o_lfsr_run) begin
+            // Como o LFSR só levanta i_prbs_valid após um ciclo autorizado por o_lfsr_run,
+            // basta checar i_prbs_valid aqui.
+            if (i_prbs_valid) begin
                 mem[ADDR_DATA] <= i_prbs_data; 
                 
-                // Trata o evento de Fim de Ciclo (Finish)
                 if (i_prbs_finish) begin
                     // Seta Done (Bit 0) e Finish (Bit 1)
                     mem[ADDR_STATUS] <= {mem[ADDR_STATUS][31:2], 1'b1, 1'b1};
-                    // Desliga o Enable
+                    // Desliga o Enable automaticamente ao fim do período estatístico
                     mem[ADDR_CONFIG] <= {mem[ADDR_CONFIG][31:1], 1'b0}; 
                 end else begin
                     // Seta apenas o Done (Bit 0)
