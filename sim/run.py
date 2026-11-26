@@ -5,11 +5,11 @@
 import os
 
 # Block Name
-block = "lfsr_wb_top"
+block = "modulator"
 
 # Folders for the files (Atualizado para a nova estrutura)
 src_dirs = ["rtl", "rtl/tx", "rtl/bus"]
-tb_dir = "tb"
+tb_dir   = os.path.join("..", "tb")
 
 # Library creation and mapping in ModelSim
 def setup_library(block):

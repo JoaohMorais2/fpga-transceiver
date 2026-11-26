@@ -7,7 +7,7 @@ import shutil
 import platform
 
 # Block Name
-block = "lfsr_prbs"
+block = "modulator"
 
 # Extensions to be cleaned (except .txt, which will be handled with a specific command)
 extensions_to_clean = ["vvp", "vcd"]
