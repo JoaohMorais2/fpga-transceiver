@@ -61,12 +61,19 @@ from liteeth.frontend.etherbone import LiteEthEtherbone
 # LFSRWBTop -----------------------------------------------------------------------------------------
 class LFSRWBTop(Module):
     """Wrapper para o acelerador 'lfsr_wb_top' escrito em SystemVerilog para FPGA."""
-    def __init__(self, platform, clk_signal, data_width=32, addr_width=32, prbs_order=7):
+    def __init__(self, platform, clk_signal, data_width=32, addr_width=32, prbs_order=7,
+                 mod_type="qam", mod_m=16, n_sym=8, sym_width=16, frac_bits=0):
         self.bus = wishbone.Interface(
             data_width=data_width,
             adr_width=addr_width
         )
         self.err_o = Signal()
+        self.comb += self.bus.err.eq(self.err_o)  # Acesso fora do mapa -> Bus Error
+
+        # Saídas de símbolos (futuro DAC / ILA)
+        self.sym_valid = Signal()
+        self.sym_i     = Signal(n_sym * sym_width)
+        self.sym_q     = Signal(n_sym * sym_width)
 
         # Reset ativo baixo para os IPs SystemVerilog (rst_i / i_rst_n)
         rst_n = Signal()
@@ -78,6 +85,12 @@ class LFSRWBTop(Module):
             p_PRBS_ORDER=prbs_order,
             p_ADDR_WIDTH=addr_width,
             p_DATA_WIDTH=data_width,
+            p_WB_BYTE_ADDR=0,
+            p_MOD_TYPE=mod_type,
+            p_M=mod_m,
+            p_N_SYM=n_sym,
+            p_SYM_WIDTH=sym_width,
+            p_FRAC_BITS=frac_bits,
 
             # Conecta explicitamente o clock do domínio sys da FPGA
             i_i_clk=clk_signal,
@@ -92,15 +105,23 @@ class LFSRWBTop(Module):
             i_stb_i=self.bus.stb,
             i_cyc_i=self.bus.cyc,
             o_ack_o=self.bus.ack,
-            o_err_o=self.err_o
+            o_err_o=self.err_o,
+
+            # Símbolos do modulador
+            o_o_sym_valid=self.sym_valid,
+            o_o_sym_i=self.sym_i,
+            o_o_sym_q=self.sym_q,
         )
 
         # Adicionar arquivos fonte SystemVerilog do LFSR PRBS
-        platform.add_source("rtl/lfsr_wb_top.sv", language="systemverilog")
-        platform.add_source("rtl/bus/wb_slave.sv", language="systemverilog")
-        platform.add_source("rtl/tx/lfsr_top.sv", language="systemverilog")
-        platform.add_source("rtl/bus/register_bank.sv", language="systemverilog")
-        platform.add_source("rtl/tx/lfsr_prbs.sv", language="systemverilog")
+        # Caminhos relativos a sim/ (fontes únicas em ../rtl; sim/rtl foi removida)
+        platform.add_source("../rtl/lfsr_wb_top.sv", language="systemverilog")
+        platform.add_source("../rtl/bus/wb_slave.sv", language="systemverilog")
+        platform.add_source("../rtl/tx/lfsr_top.sv", language="systemverilog")
+        platform.add_source("../rtl/bus/register_bank.sv", language="systemverilog")
+        platform.add_source("../rtl/tx/lfsr_prbs.sv", language="systemverilog")
+        platform.add_source("../rtl/tx/modulator.sv", language="systemverilog")
+        platform.add_source("../rtl/tx/tx_top.sv", language="systemverilog")
 
 # CRG ----------------------------------------------------------------------------------------------
 
@@ -132,7 +153,7 @@ class _CRG(LiteXModule):
 # BaseSoC ------------------------------------------------------------------------------------------
 
 class BaseSoC(SoCCore):
-    def __init__(self, sys_clk_freq=125e6, with_led_chaser=True, with_lfsr=False, **kwargs):
+    def __init__(self, sys_clk_freq=125e6, with_led_chaser=True, with_lfsr=False, lfsr_params={}, **kwargs):
         platform = xilinx_vcu118.Platform() 
 
         # SoCCore 
@@ -156,7 +177,7 @@ class BaseSoC(SoCCore):
 
         # Integração do LFSRWBTop no SoC
         if with_lfsr:
-            self.lfsr_wb_top = LFSRWBTop(platform, clk_signal=self.crg.cd_sys.clk)
+            self.lfsr_wb_top = LFSRWBTop(platform, clk_signal=self.crg.cd_sys.clk, **lfsr_params)
             self.bus.add_slave(
                 name="lfsr_wb_top",
                 slave=self.lfsr_wb_top.bus,
@@ -180,11 +201,17 @@ def main():
     parser = LiteXArgumentParser(platform=xilinx_vcu118.Platform, description="LiteX SoC on VCU118 with LFSR PRBS.") 
     parser.add_target_argument("--sys-clk-freq", default=125e6, type=float, help="System clock frequency.")
     parser.add_target_argument("--with-lfsr",    action="store_true",       help="Enable LFSR PRBS custom peripheral.")
+    parser.add_target_argument("--prbs-order",   default=7,  type=int,      help="Ordem do PRBS.")
+    parser.add_target_argument("--mod-type",     default="qam",             help="Modulação: qam ou pam.")
+    parser.add_target_argument("--mod-m",        default=16, type=int,      help="Ordem M da modulação.")
+    parser.add_target_argument("--n-sym",        default=8,  type=int,      help="Símbolos paralelos por ciclo.")
     args = parser.parse_args()
 
     soc = BaseSoC(
         sys_clk_freq = args.sys_clk_freq,
         with_lfsr    = args.with_lfsr,
+        lfsr_params  = dict(prbs_order=args.prbs_order, mod_type=args.mod_type,
+                            mod_m=args.mod_m, n_sym=args.n_sym),
         **parser.soc_argdict
     )
     
