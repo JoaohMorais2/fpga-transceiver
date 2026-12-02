@@ -47,8 +47,8 @@ module register_bank #(
     input  logic                         i_batch_valid,
     input  logic [PRBS_WIDTH-1:0]        i_prbs_data,
     input  logic                         i_prbs_finish,
-    input  logic signed [SYM_WIDTH-1:0]  i_sym_i [0:N_SYM-1],
-    input  logic signed [SYM_WIDTH-1:0]  i_sym_q [0:N_SYM-1]
+    input  var logic signed [SYM_WIDTH-1:0] i_sym_i [0:N_SYM-1],
+    input  var logic signed [SYM_WIDTH-1:0] i_sym_q [0:N_SYM-1]
 );
 
     // --- Mapa de Endereços ---
