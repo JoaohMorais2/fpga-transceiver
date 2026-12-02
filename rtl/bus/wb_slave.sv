@@ -8,7 +8,11 @@ module wb_slave #(
     parameter DATA_WIDTH   = 32,
     parameter GRANULE      = 8,
     parameter REGISTER_NUM = 3,
-    parameter SEL_WIDTH    = DATA_WIDTH / GRANULE
+    parameter SEL_WIDTH    = DATA_WIDTH / GRANULE,
+    // 0: barramento entrega endereço de PALAVRA (padrão do LiteX: wishbone.Interface
+    //    com addressing="word"; a CPU acessa 0x80000004 e chega adr_i = 0x20000001).
+    // 1: barramento entrega endereço de BYTE (LiteX com addressing="byte").
+    parameter WB_BYTE_ADDR = 0
 )(
     // --- Interface Wishbone ---
     input  logic                   rst_i,
@@ -46,9 +50,11 @@ module wb_slave #(
     // 1. Isola o offset local removendo o endereço base (0x80000000 ou 0x20000000)
     wire [ADDR_WIDTH-1:0] raw_offset = adr_i & 32'h000000FF;
 
-    // 2. Proteção híbrida: se o LiteX mandar em bytes (0, 4, 8), converte para índice (0, 1, 2).
-    // Se já mandar em words (0, 1, 2), mantém intacto.
-    wire [ADDR_WIDTH-1:0] local_adr = (raw_offset >= 32'd4 && raw_offset[1:0] == 2'b00) ? (raw_offset >> 2) : raw_offset;
+    // 2. Conversão para índice de registrador, definida pelo parâmetro WB_BYTE_ADDR.
+    // A antiga "proteção híbrida" (converter quando offset >= 4 e alinhado) só funcionava
+    // com até 4 registradores: em modo palavra, os índices 4, 8, 12... seriam confundidos
+    // com endereços de byte e mapeados para 1, 2, 3.
+    wire [ADDR_WIDTH-1:0] local_adr = (WB_BYTE_ADDR != 0) ? (raw_offset >> 2) : raw_offset;
 
     // Registradores internos
     logic [ADDR_WIDTH-1:0] r_adr;

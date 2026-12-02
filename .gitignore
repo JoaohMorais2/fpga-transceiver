@@ -1,0 +1,26 @@
+# --- QuestaSim / ModelSim ---
+work/
+*_lib/
+lfsr_wb_top/
+modulator/
+sim/*/_info
+*.wlf
+transcript
+modelsim.ini
+*.vstf
+wlft*
+
+# --- LiteX / Vivado ---
+sim/build/
+sim/.Xil/
+*.jou
+*.log
+*.str
+
+# --- Firmware gerado pela demo (sim/demo/helloc.c é versionado) ---
+sim/demo/*
+!sim/demo/helloc.c
+
+# --- Python ---
+__pycache__/
+*.pyc

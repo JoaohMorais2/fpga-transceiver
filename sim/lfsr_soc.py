@@ -45,31 +45,47 @@ from litescope import LiteScopeAnalyzer
 
 # LFSRWBTop -----------------------------------------------------------------------------------------
 class LFSRWBTop(Module):
-    def __init__(self, platform, data_width=32, addr_width=32, prbs_order=7):
-        # Interface Wishbone
+    def __init__(self, platform, data_width=32, addr_width=32, prbs_order=7,
+                 mod_type="qam", mod_m=16, n_sym=8, sym_width=16, frac_bits=0):
+        # Interface Wishbone (addressing="word" padrão do LiteX -> WB_BYTE_ADDR=0)
         self.bus = wishbone.Interface(
             data_width=data_width,
             adr_width=addr_width
         )
-        
-        # Sinal de erro
+
+        # Sinal de erro (mantido para debug)
         self.err_o = Signal()
-        
+
+        # Saídas de símbolos (aparecem no trace do Verilator; futuro DAC/ILA)
+        self.sym_valid = Signal()
+        self.sym_i     = Signal(n_sym * sym_width)
+        self.sym_q     = Signal(n_sym * sym_width)
+
         # Reset ativo baixo para os IPs SystemVerilog (rst_i / i_rst_n)
         rst_n = Signal()
         self.comb += rst_n.eq(~ResetSignal())
-        
+
+        # Repassa o err_o ao barramento: acesso fora do mapa vira Bus Error
+        # em vez de travar a CPU esperando um ack que nunca chega.
+        self.comb += self.bus.err.eq(self.err_o)
+
         # Instância do módulo SystemVerilog Top (lfsr_wb_top)
         self.specials += Instance("lfsr_wb_top",
             # Parâmetros
-            p_PRBS_ORDER=prbs_order,
-            p_ADDR_WIDTH=addr_width,
-            p_DATA_WIDTH=data_width,
+            p_PRBS_ORDER   = prbs_order,
+            p_ADDR_WIDTH   = addr_width,
+            p_DATA_WIDTH   = data_width,
+            p_WB_BYTE_ADDR = 0,
+            p_MOD_TYPE     = mod_type,
+            p_M            = mod_m,
+            p_N_SYM        = n_sym,
+            p_SYM_WIDTH    = sym_width,
+            p_FRAC_BITS    = frac_bits,
 
             # Clock e reset
             i_i_clk=ClockSignal(),
             i_rst_i=rst_n,
-            
+
             # Interface Wishbone
             i_adr_i=self.bus.adr,
             i_dat_i=self.bus.dat_w,
@@ -79,16 +95,21 @@ class LFSRWBTop(Module):
             i_stb_i=self.bus.stb,
             i_cyc_i=self.bus.cyc,
             o_ack_o=self.bus.ack,
-            o_err_o=self.err_o
+            o_err_o=self.err_o,
+
+            # Símbolos do modulador
+            o_o_sym_valid=self.sym_valid,
+            o_o_sym_i=self.sym_i,
+            o_o_sym_q=self.sym_q,
         )
-        
 
-
-        platform.add_source("../rtl/bus/wb_slave.sv", language="systemverilog")
-        platform.add_source("../rtl/tx/lfsr_top.sv", language="systemverilog")
+        platform.add_source("../rtl/bus/wb_slave.sv",      language="systemverilog")
         platform.add_source("../rtl/bus/register_bank.sv", language="systemverilog")
-        platform.add_source("../rtl/tx/lfsr_prbs.sv", language="systemverilog")
-        platform.add_source("../rtl/lfsr_wb_top.sv", language="systemverilog")
+        platform.add_source("../rtl/tx/lfsr_prbs.sv",      language="systemverilog")
+        platform.add_source("../rtl/tx/modulator.sv",      language="systemverilog")
+        platform.add_source("../rtl/tx/tx_top.sv",         language="systemverilog")
+        platform.add_source("../rtl/tx/lfsr_top.sv",       language="systemverilog")
+        platform.add_source("../rtl/lfsr_wb_top.sv",       language="systemverilog")
 
 
 # IOs ----------------------------------------------------------------------------------------------
@@ -131,6 +152,7 @@ class SimSoC(SoCCore):
         sim_debug              = False,
         trace_reset_on         = False,
         with_lfsr              = False, # Adicionado para o LFSRWBTop
+        lfsr_params            = {},    # Parâmetros do TX (modulador)
         **kwargs):
 
         # Platform ---------------------------------------------------------------------------------
@@ -149,7 +171,7 @@ class SimSoC(SoCCore):
 
         # LFSRWBTop Integration -------------------------------------------------------------------
         if with_lfsr:
-            self.submodules.lfsr_wb_top = LFSRWBTop(platform)
+            self.submodules.lfsr_wb_top = LFSRWBTop(platform, **lfsr_params)
             # Mapear para dentro da região de I/O (0x80000000)
             self.bus.add_slave(
                 name="lfsr_wb_top",
@@ -273,6 +295,10 @@ def sim_args(parser):
 
     # LFSRWBTop.
     parser.add_argument("--with-lfsr",            action="store_true",     help="Enable LFSRWBTop support.")
+    parser.add_argument("--prbs-order",           default=7,  type=int,    help="Ordem do PRBS.")
+    parser.add_argument("--mod-type",             default="qam",           help="Modulação: qam ou pam.")
+    parser.add_argument("--mod-m",                default=16, type=int,    help="Ordem M da modulação.")
+    parser.add_argument("--n-sym",                default=8,  type=int,    help="Símbolos paralelos por ciclo.")
 
     # Debug/Waveform.
     parser.add_argument("--sim-debug",            action="store_true",     help="Add simulation debugging modules.")
@@ -342,6 +368,12 @@ def main():
         sim_debug              = args.sim_debug,
         trace_reset_on         = int(float(args.trace_start)) > 0 or int(float(args.trace_end)) > 0,
         with_lfsr              = args.with_lfsr,
+        lfsr_params            = dict(
+            prbs_order = args.prbs_order,
+            mod_type   = args.mod_type,
+            mod_m      = args.mod_m,
+            n_sym      = args.n_sym,
+        ),
         **soc_kwargs)
     if ram_boot_address is not None:
         if ram_boot_address == 0:

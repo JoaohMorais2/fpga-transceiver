@@ -1,71 +1,120 @@
 # Copyright to Cognisea. All rights reserved.
 # Author     : VIRTUS
-# Description: Script for RTL simulation with ModelSim
+# Description: Script for RTL simulation with ModelSim / QuestaSim
+#
+# Uso (a partir da pasta sim/):
+#   python run.py                      -> regressão em console (todas as configs de CONFIGS)
+#   python run.py --gui                -> abre a GUI com a primeira config
+#   python run.py --block modulator    -> roda outro testbench (tb/<block>_tb.sv), config default
 
 import os
+import sys
+import subprocess
 
-# Block Name
-block = "modulator"
+# Block Name (testbench = tb/<block>_tb.sv, top = <block>_tb)
+block = "lfsr_wb_top"
+if "--block" in sys.argv:
+    block = sys.argv[sys.argv.index("--block") + 1]
 
-# Folders for the files (Atualizado para a nova estrutura)
-src_dirs = ["rtl", "rtl/tx", "rtl/bus"]
-tb_dir   = os.path.join("..", "tb")
+# Raiz do repositório = pasta acima de sim/ (evita compilar a cópia duplicada sim/rtl/)
+ROOT     = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+src_dirs = [os.path.join(ROOT, d) for d in ["rtl", os.path.join("rtl", "tx"), os.path.join("rtl", "bus")]]
+tb_dir   = os.path.join(ROOT, "tb")
+
+# Configurações da regressão (generics -G repassados ao vsim)
+CONFIGS = [
+    {"MOD_TYPE": '"qam"', "M": 16, "N_SYM": 8, "PRBS_ORDER": 7},   # 32 bits/ciclo
+    {"MOD_TYPE": '"qam"', "M": 64, "N_SYM": 8, "PRBS_ORDER": 7},   # 48 bits/ciclo (usa DATA_HI)
+    {"MOD_TYPE": '"qam"', "M": 4,  "N_SYM": 4, "PRBS_ORDER": 9},   # 8 bits/ciclo
+    {"MOD_TYPE": '"pam"', "M": 4,  "N_SYM": 1, "PRBS_ORDER": 7},   # 2 bits/ciclo
+    {"MOD_TYPE": '"qam"', "M": 16, "N_SYM": 8, "PRBS_ORDER": 15, "N_RUNS": 1},
+]
+
+
+def run(cmd):
+    print("[CMD] " + " ".join(cmd))
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
 
 # Library creation and mapping in ModelSim
 def setup_library(block):
     print(f"[INFO] Creating library {block}...")
-    os.system(f"vlib {block}")
-    os.system(f"vmap work {block}")
+    run(["vlib", block])
+    run(["vmap", "work", block])
 
-# Compilation of RTL files (Adaptado para compilar múltiplas pastas)
+
+# Compilation of RTL files (múltiplas pastas)
 def compile_rtl(src_dirs):
     for d in src_dirs:
         print(f"[INFO] Compiling RTL files in folder {d}...")
-        if os.path.exists(d):
-            os.system(f"vlog {d}/*.sv")
-        else:
+        if not os.path.exists(d):
             print(f"[ERROR] Folder {d} does not exist.")
-            exit(1)
+            sys.exit(1)
+        files = sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".sv"))
+        r = run(["vlog", "-sv"] + files)
+        print(r.stdout)
+        if r.returncode != 0:
+            print("[ERROR] RTL compilation failed.")
+            sys.exit(1)
 
-# Removal of old files
-def cleanup(block):
-    for ext in ["vvp", "vcd"]:
-        file = f"{block}_tb.{ext}"
-        if os.path.exists(file):
-            print(f"[INFO] Removing old file: {file}")
-            os.remove(file)
 
 # Compilation of the testbench (tb)
 def compile_testbench(tb_dir, block):
     print(f"[INFO] Compiling the testbench in folder {tb_dir}...")
     testbench_file = os.path.join(tb_dir, f"{block}_tb.sv")
-    if os.path.exists(testbench_file):
-        os.system(f"vlog -sv {testbench_file}")
-    else:
+    if not os.path.exists(testbench_file):
         print(f"[ERROR] File {testbench_file} does not exist.")
-        exit(1)
+        sys.exit(1)
+    r = run(["vlog", "-sv", testbench_file])
+    print(r.stdout)
+    if r.returncode != 0:
+        print("[ERROR] Testbench compilation failed.")
+        sys.exit(1)
 
-# Running the simulation (console mode)
-def run_simulation_console(block):
-    print(f"[INFO] Running simulation in console mode...")
-    os.system(f"vsim -c -do \"run -all\" {block}_tb")
+
+def generics(cfg):
+    return [f"-G{k}={v}" for k, v in cfg.items()]
+
+
+# Running the simulation (console mode) - retorna True se passou
+def run_simulation_console(block, cfg):
+    print(f"[INFO] Running simulation in console mode: {cfg}")
+    r = run(["vsim", "-c", "-do", "run -all; quit -f"] + generics(cfg) + [f"{block}_tb"])
+    print(r.stdout)
+    ok = ("TESTE PASSOU" in r.stdout) and ("Fatal" not in r.stdout) and ("Error:" not in r.stdout)
+    return ok
+
 
 # Running the simulation with graphical interface
-def run_simulation_gui(block):
-    print(f"[INFO] Running simulation with graphical interface...")
-    os.system(f"vsim {block}_tb")
-    os.system(f"add wave -r {block}_tb/*")
+def run_simulation_gui(block, cfg):
+    print(f"[INFO] Running simulation with graphical interface: {cfg}")
+    subprocess.run(["vsim", "-voptargs=+acc", "-do", "add wave -r /*; run -all"]
+                   + generics(cfg) + [f"{block}_tb"])
+
 
 # Main flow
 def main():
     print("[INFO] Starting the simulation flow...")
     setup_library(block)
     compile_rtl(src_dirs)
-    cleanup(block)
     compile_testbench(tb_dir, block)
-    run_simulation_console(block)
-    run_simulation_gui(block)
+
+    configs = CONFIGS if block == "lfsr_wb_top" else [{}]
+
+    if "--gui" in sys.argv:
+        run_simulation_gui(block, configs[0])
+        return
+
+    results = [(cfg, run_simulation_console(block, cfg)) for cfg in configs]
+
+    print("=" * 70)
+    for cfg, ok in results:
+        print(f"[{'PASS' if ok else 'FAIL'}] {cfg}")
+    print("=" * 70)
+    if not all(ok for _, ok in results):
+        sys.exit(1)
     print("[INFO] Flow completed successfully!")
+
 
 if __name__ == "__main__":
     main()
