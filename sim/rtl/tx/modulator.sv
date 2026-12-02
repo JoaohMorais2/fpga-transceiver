@@ -1,22 +1,24 @@
 `timescale 1ns / 1ps
 // ----------------------------------------------------------------------
-// IP: Modulador Digital Parametrizável (M-PAM / M-QAM Quadrado)
+// IP: Modulador Digital Paralelizável (M-PAM / M-QAM Quadrado)
 // Mapeamento Gray via LUT gerada em tempo de compilação
+// Processa N_SYM símbolos por ciclo de clock sem gearbox interno
 // ----------------------------------------------------------------------
 
 module modulator #(
     parameter string MOD_TYPE  = "qam", // "pam" ou "qam"
     parameter int    M         = 16,    // Ordem da modulação (PAM: 2,4,8... | QAM: 4,16,64,256...)
+    parameter int    N_SYM     = 8,     // Grau de paralelismo (símbolos por ciclo de clock)
     parameter int    SYM_WIDTH = 16,    // Largura dos símbolos I/Q (signed)
     parameter int    FRAC_BITS = 0      // Bits fracionários (0 = inteiros exatos: -3, -1, +1, +3...)
 )(
-    input  logic                         i_clk,
-    input  logic                         i_rst_n,
-    input  logic                         i_valid,
-    input  logic [$clog2(M)-1:0]         i_bits,
-    output logic                         o_valid,
-    output logic signed [SYM_WIDTH-1:0]  o_sym_i,
-    output logic signed [SYM_WIDTH-1:0]  o_sym_q
+    input  logic                                    i_clk,
+    input  logic                                    i_rst_n,
+    input  logic                                    i_valid,
+    input  logic [(N_SYM * $clog2(M)) - 1 : 0]      i_bits,
+    output logic                                    o_valid,
+    output logic signed [SYM_WIDTH-1:0]             o_sym_i [0:N_SYM-1],
+    output logic signed [SYM_WIDTH-1:0]             o_sym_q [0:N_SYM-1]
 );
 
     // --- Parâmetros Derivados ---
@@ -35,6 +37,8 @@ module modulator #(
             $fatal(1, "[MODULATOR] Ordem M=%0d deve ser potencia de 2 (M >= 2).", M);
         if (IS_QAM && (M < 4 || (BITS_PER_SYM % 2) != 0))
             $fatal(1, "[MODULATOR] QAM quadrado exige M = 4, 16, 64, 256... (recebido M=%0d).", M);
+        if (N_SYM < 1)
+            $fatal(1, "[MODULATOR] N_SYM=%0d deve ser maior ou igual a 1.", N_SYM);
     end
     // synthesis translate_on
 
@@ -61,7 +65,7 @@ module modulator #(
         return (res <<< FRAC_BITS);
     endfunction
 
-    // --- Construção da LUT (Sintetizada como ROM/LUT combinacional na FPGA) ---
+    // --- Construção da LUT Compartilhada (Sintetizada como ROM/LUT combinacional) ---
     logic signed [SYM_WIDTH-1:0] lut_1d [0:L_1D-1];
 
     genvar g;
@@ -72,33 +76,42 @@ module modulator #(
         end
     endgenerate
 
-    // --- Mapeamento Combinacional ---
-    logic signed [SYM_WIDTH-1:0] w_sym_i;
-    logic signed [SYM_WIDTH-1:0] w_sym_q;
+    // --- Mapeamento Combinacional Paralelo (N_SYM canais) ---
+    logic signed [SYM_WIDTH-1:0] w_sym_i [0:N_SYM-1];
+    logic signed [SYM_WIDTH-1:0] w_sym_q [0:N_SYM-1];
 
+    genvar s;
     generate
-        if (IS_QAM) begin : gen_qam_map
-            // Metade superior -> Eixo I | Metade inferior -> Eixo Q
-            assign w_sym_i = lut_1d[i_bits[BITS_PER_SYM-1 : K_1D]];
-            assign w_sym_q = lut_1d[i_bits[K_1D-1 : 0]];
-        end else begin : gen_pam_map
-            // Todos os bits -> Eixo I | Eixo Q fixo em 0
-            assign w_sym_i = lut_1d[i_bits];
-            assign w_sym_q = '0;
+        for (s = 0; s < N_SYM; s++) begin : gen_parallel_channels
+            wire [BITS_PER_SYM-1:0] sym_bits = i_bits[s*BITS_PER_SYM +: BITS_PER_SYM];
+
+            if (IS_QAM) begin : gen_qam_map
+                // Metade superior -> Eixo I | Metade inferior -> Eixo Q
+                assign w_sym_i[s] = lut_1d[sym_bits[BITS_PER_SYM-1 : K_1D]];
+                assign w_sym_q[s] = lut_1d[sym_bits[K_1D-1 : 0]];
+            end else begin : gen_pam_map
+                // Todos os bits -> Eixo I | Eixo Q fixo em 0
+                assign w_sym_i[s] = lut_1d[sym_bits];
+                assign w_sym_q[s] = '0;
+            end
         end
     endgenerate
 
-    // --- Estágio de Registro de Saída (1 ciclo de latência) ---
+    // --- Estágio de Registro de Saída Paralela (1 ciclo de latência) ---
     always_ff @(posedge i_clk or negedge i_rst_n) begin
         if (!i_rst_n) begin
             o_valid <= 1'b0;
-            o_sym_i <= '0;
-            o_sym_q <= '0;
+            for (int i = 0; i < N_SYM; i++) begin
+                o_sym_i[i] <= '0;
+                o_sym_q[i] <= '0;
+            end
         end else begin
             if (i_valid) begin
                 o_valid <= 1'b1;
-                o_sym_i <= w_sym_i;
-                o_sym_q <= w_sym_q;
+                for (int i = 0; i < N_SYM; i++) begin
+                    o_sym_i[i] <= w_sym_i[i];
+                    o_sym_q[i] <= w_sym_q[i];
+                end
             end else begin
                 o_valid <= 1'b0;
             end

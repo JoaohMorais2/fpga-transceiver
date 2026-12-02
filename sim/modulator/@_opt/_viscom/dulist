@@ -1,0 +1,5 @@
+1 9 modulator 4 fast 56 C:/Users/joao.nascimento/Documents/gerBITS/sim/modulator 0 0 0 0 391 0
+1 9 modulator 7 fast__1 56 C:/Users/joao.nascimento/Documents/gerBITS/sim/modulator 0 0 0 0 486 0
+1 9 modulator 7 fast__2 56 C:/Users/joao.nascimento/Documents/gerBITS/sim/modulator 0 0 0 0 674 0
+1 9 modulator 7 fast__3 56 C:/Users/joao.nascimento/Documents/gerBITS/sim/modulator 0 0 0 0 738 0
+1 12 modulator_tb 4 fast 56 C:/Users/joao.nascimento/Documents/gerBITS/sim/modulator 0 0 131072 0 3417 0
