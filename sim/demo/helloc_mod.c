@@ -12,10 +12,6 @@
 #include <stdio.h>
 #include <stdint.h>
 
-#ifndef HOST_TEST
-#include <irq.h>
-#include <libbase/uart.h>
-#endif
 
 #include "tx_golden.h"
 
@@ -70,7 +66,7 @@ void     host_reg_write(uint32_t idx, uint32_t val);
 #define REG_RD(i)     host_reg_read(i)
 #define REG_WR(i, v)  host_reg_write((i), (v))
 #else
-#define REG(i)        (*(volatile uint32_t *)(TX_BASE + 4u * (uint32_t)(i)))
+#define REG(i)        (*(volatile uint32_t *)(uintptr_t)(TX_BASE + 4u * (uint32_t)(i)))
 #define REG_RD(i)     REG(i)
 #define REG_WR(i, v)  (REG(i) = (v))
 #endif
@@ -80,15 +76,18 @@ static void print_hex64(uint64_t v)
     printf("0x%08lx%08lx", (unsigned long)(v >> 32), (unsigned long)(v & 0xFFFFFFFFu));
 }
 
-int main(void)
+// Chamada pelo comando "helloc" do console da demo LiteX (main.c da demo).
+// Uso: copie este arquivo por cima de demo/helloc.c (junto com tx_golden.h).
+int tx_mod_test(void);
+void helloc(void);
+
+void helloc(void)
 {
-#ifndef HOST_TEST
-#ifdef CONFIG_CPU_HAS_INTERRUPT
-    irq_setmask(0);
-    irq_setie(1);
-#endif
-    uart_init();
-#endif
+    tx_mod_test();
+}
+
+int tx_mod_test(void)
+{
 
     printf("\n=== Teste TX: LFSR PRBS%d -> %s-%d, N_SYM=%d (%d bits/ciclo) ===\n",
            PRBS_ORDER, MOD_IS_QAM ? "QAM" : "PAM", MOD_M, N_SYM, PB);
@@ -216,3 +215,7 @@ int main(void)
 
     return (int)(n_err != 0);
 }
+
+#ifdef HOST_TEST
+int main(void) { return tx_mod_test(); }
+#endif
