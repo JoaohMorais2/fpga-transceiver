@@ -315,17 +315,51 @@ static void build_levels(const cfg_t *c)
         lut_gray[g] = lut_pos[gray2bin(g)];
 }
 
-// Imprime valor em ponto fixo com 3 casas decimais (sem printf de float)
+// Imprime texto alinhado à direita em 'width' colunas (sem snprintf nem %*)
+static void print_right(const char *txt, int len, int width)
+{
+    for (int k = len; k < width; k++) putchar(' ');
+    for (int k = 0; k < len; k++) putchar(txt[k]);
+}
+
+// Converte inteiro sem sinal em texto decimal; retorna o comprimento
+static int utoa_dec(uint64_t v, char *out)
+{
+    char tmp[24];
+    int n = 0, len = 0;
+    do { tmp[n++] = (char)('0' + (int)(v % 10u)); v /= 10u; } while (v);
+    while (n) out[len++] = tmp[--n];
+    return len;
+}
+
+// Imprime inteiro sem sinal alinhado em 'width' colunas
+static void print_u(uint64_t v, int width)
+{
+    char buf[24];
+    int len = utoa_dec(v, buf);
+    print_right(buf, len, width);
+}
+
+// Imprime valor em ponto fixo (frac bits) com 3 casas decimais, alinhado
 static void print_fx(int32_t v, int frac, int width)
 {
-    if (frac == 0) { printf("%*ld", width, (long)v); return; }
+    char buf[24];
+    int len = 0;
     int neg = v < 0;
-    uint64_t a = (uint64_t)(neg ? -(int64_t)v : v);
-    uint64_t m = (a * 1000u + (1u << (frac - 1))) >> frac;   // milésimos, arredondado
-    char buf[16];
-    snprintf(buf, sizeof buf, "%s%lu.%03lu", neg ? "-" : "+",
-             (unsigned long)(m / 1000u), (unsigned long)(m % 1000u));
-    printf("%*s", width, buf);
+    uint64_t a = (uint64_t)(neg ? -(int64_t)v : (int64_t)v);
+    if (frac == 0) {
+        if (neg) buf[len++] = '-';
+        len += utoa_dec(a, buf + len);
+    } else {
+        uint64_t m = (a * 1000u + (1u << (frac - 1))) >> frac;   // milésimos, arredondado
+        buf[len++] = neg ? '-' : '+';
+        len += utoa_dec(m / 1000u, buf + len);
+        buf[len++] = '.';
+        buf[len++] = (char)('0' + (int)((m / 100u) % 10u));
+        buf[len++] = (char)('0' + (int)((m / 10u) % 10u));
+        buf[len++] = (char)('0' + (int)(m % 10u));
+    }
+    print_right(buf, len, width);
 }
 
 // Energia média acumulada (soma de I^2 + Q^2 em ponto fixo)
@@ -381,7 +415,7 @@ static void draw_constellation(const cfg_t *c)
             print_fx(lut_pos[q], c->frac, 7);
             printf(" |");
             for (int i = 0; i < c->levels; i++)
-                printf("%*lu", w, (unsigned long)st.hist[q][i]);
+                print_u(st.hist[q][i], w);
             printf("\n");
         }
         printf("        +");
