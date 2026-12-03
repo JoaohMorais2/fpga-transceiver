@@ -32,6 +32,7 @@ module lfsr_top #(
 
     localparam integer BITS_PER_SYM = $clog2(M);
     localparam integer PRBS_WIDTH   = N_SYM * BITS_PER_SYM;
+    localparam integer IS_QAM       = (MOD_TYPE == "qam" || MOD_TYPE == "QAM") ? 1 : 0;
 
     // --- Fios de Interconexão Interna ---
     logic                  w_lfsr_run;
@@ -47,6 +48,7 @@ module lfsr_top #(
         .SYM_WIDTH    (SYM_WIDTH),
         .BITS_PER_SYM (BITS_PER_SYM),
         .PRBS_ORDER   (PRBS_ORDER),
+        .IS_QAM       (IS_QAM),
         .PRBS_WIDTH   (PRBS_WIDTH)
     ) uu_register_bank (
         .i_clk         (i_clk),

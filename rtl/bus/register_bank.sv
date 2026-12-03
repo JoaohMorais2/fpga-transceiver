@@ -9,7 +9,7 @@
 //                                           a leitura faz Auto-Clear do Done.
 //  1                  CONFIG        R/W     [0] Enable (Start). Zerado pelo HW no Finish.
 //  2                  STATUS        R       [0] Done (lote pronto) | [1] Finish (2^N-1 atingido)
-//  3                  INFO          R       [7:0] N_SYM | [15:8] BITS_PER_SYM |
+//  3                  INFO          R       [7:0] N_SYM | [14:8] BITS_PER_SYM | [15] IS_QAM |
 //                                           [23:16] SYM_WIDTH | [31:24] PRBS_ORDER
 //  4 .. 4+N_SYM-1     SYM[s]        R       {Q[s], I[s]}: Q nos 16 bits altos, I nos
 //                                           16 bits baixos (complemento de 2, sign-ext)
@@ -31,6 +31,7 @@ module register_bank #(
     parameter integer SYM_WIDTH    = 16,
     parameter integer BITS_PER_SYM = 4,
     parameter integer PRBS_ORDER   = 7,
+    parameter integer IS_QAM       = 1,     // 1: QAM, 0: PAM (informado no INFO[15])
     parameter integer PRBS_WIDTH   = N_SYM * BITS_PER_SYM
 )(
     // --- Interface com o Processador (CPU / Wishbone Shim) ---
@@ -66,7 +67,7 @@ module register_bank #(
     localparam integer PRBS_PAD_W = N_PRBS_WORDS * DATA_WIDTH;
 
     localparam logic [DATA_WIDTH-1:0] INFO_VALUE =
-        DATA_WIDTH'({8'(PRBS_ORDER), 8'(SYM_WIDTH), 8'(BITS_PER_SYM), 8'(N_SYM)});
+        DATA_WIDTH'({8'(PRBS_ORDER), 8'(SYM_WIDTH), 1'(IS_QAM), 7'(BITS_PER_SYM), 8'(N_SYM)});
 
     // --- Verificação de Parâmetros em Simulação ---
     // synthesis translate_off

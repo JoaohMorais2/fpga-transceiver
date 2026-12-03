@@ -286,7 +286,7 @@ module lfsr_wb_top_tb;
 
         // 1. INFO
         wb_read(ADDR_INFO, rd);
-        exp_word = {8'(PRBS_ORDER), 8'(SYM_WIDTH), 8'(BPS), 8'(N_SYM)};
+        exp_word = {8'(PRBS_ORDER), 8'(SYM_WIDTH), 1'(IS_QAM), 7'(BPS), 8'(N_SYM)};
         if (rd !== exp_word) begin
             $error("[TB] INFO = 0x%08h, esperado 0x%08h", rd, exp_word);
             errors++;

@@ -1,77 +1,201 @@
 // ----------------------------------------------------------------------
-// Firmware bare-metal (LiteX / RISC-V): teste do TX LFSR -> Modulador
+// Firmware de demonstração: TX LFSR PRBS -> Modulador M-QAM / M-PAM
 // ----------------------------------------------------------------------
-// Fluxo por lote:
-//   polling de STATUS.Done -> lê SYM[0..N_SYM-1] -> lê DATA_HI -> lê DATA
-//   (por último: a leitura de DATA faz Auto-Clear do Done e libera o próximo lote)
-// Repete até STATUS.Finish e compara tudo com o modelo golden (abaixo).
+// Uso: cole este arquivo inteiro em demo/helloc.c e rode "helloc" no console.
 //
-// Arquivo único: cole o conteúdo inteiro em demo/helloc.c. Ajuste os #defines abaixo para baterem com os parâmetros do lfsr_wb_top
-// instanciado no lfsr_soc.py.
+// O firmware DETECTA a configuração do hardware pelo registrador INFO
+// (ordem do PRBS, QAM/PAM, bits por símbolo, N_SYM). Para trocar a
+// configuração, mude apenas os parâmetros do SoC (--prbs-order, --mod-type,
+// --mod-m, --n-sym) e gere o bitstream de novo; este arquivo não muda.
+//
+// O que ele mostra, em tempo real:
+//   1. Configuração detectada e taxa de bits do datapath
+//   2. Constelação em ASCII sendo preenchida lote a lote
+//   3. Verificação de cada bit e símbolo contra um modelo golden
+//   4. Propriedades da sequência PRBS (equilíbrio de 1s/0s, maiores corridas)
+// Pressione qualquer tecla para interromper.
 // ----------------------------------------------------------------------
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 
+#ifndef HOST_TEST
+#include <generated/csr.h>
+#include <generated/soc.h>
+#include <libbase/console.h>
+#endif
 
-// ---- Modelo golden (antes em tx_golden.h) ----
+// --- Hardware ---
+#ifndef TX_BASE
+#define TX_BASE        0x80000000u
+#endif
+#define FRAC_BITS      0          // FRAC_BITS do modulador (não informado no INFO)
 
+#define ADDR_DATA      0
+#define ADDR_CONFIG    1
+#define ADDR_STATUS    2
+#define ADDR_INFO      3
+#define ADDR_SYM_BASE  4
 
-typedef struct {
-    uint64_t state;
-    uint64_t counter;
-    uint64_t period;
-    uint64_t seed;
-    int      order;
-    int      tap;
-    int      pb;      // bits por lote = N_SYM * log2(M)
-} prbs_model_t;
+#define STATUS_DONE    0x1u
+#define STATUS_FINISH  0x2u
 
-// Tap secundário da realimentação ~(s[0] ^ s[tap]) usado no lfsr_prbs.sv
-static inline int prbs_tap(int order)
+// --- Limites do demo ---
+#define MAX_NSYM       60         // Região Wishbone de 0x100 bytes = 64 registradores
+#define MAX_WORDS      16         // Até 512 bits por lote
+#define MAX_LEVELS     16         // Até 256-QAM (16 níveis por eixo) / 16-PAM
+#define MAX_BATCHES    20000u     // Limite de lotes por execução (PRBS longos)
+#define POLL_TIMEOUT   1000000u
+#define MAX_ERR_PRINTS 8
+
+#ifdef HOST_TEST
+uint32_t host_reg_read(uint32_t idx);
+void     host_reg_write(uint32_t idx, uint32_t val);
+int      host_key(void);
+uint32_t host_cycles(void);
+#define REG_RD(i)      host_reg_read(i)
+#define REG_WR(i, v)   host_reg_write((i), (v))
+#define KEY_PRESSED()  host_key()
+#define CLK_FREQ       125000000u
+#else
+#define REG(i)         (*(volatile uint32_t *)(uintptr_t)(TX_BASE + 4u * (uint32_t)(i)))
+#define REG_RD(i)      REG(i)
+#define REG_WR(i, v)   (REG(i) = (v))
+#define KEY_PRESSED()  readchar_nonblock()
+#define CLK_FREQ       ((uint32_t)CONFIG_CLOCK_FREQUENCY)
+#endif
+
+// ----------------------------------------------------------------------
+// Contador de ciclos (timer0 do LiteX, decrescente)
+// ----------------------------------------------------------------------
+static void cycles_init(void)
 {
-    switch (order) {
-        case 7:  return 1;
-        case 9:  return 4;
-        case 11: return 2;
-        case 15: return 1;
-        case 23: return 5;
-        case 31: return 3;
-        default: return -1;   // ordem sem modelo
-    }
+#if !defined(HOST_TEST) && defined(CSR_TIMER0_BASE)
+    timer0_en_write(0);
+    timer0_reload_write(0xFFFFFFFFu);
+    timer0_load_write(0xFFFFFFFFu);
+    timer0_en_write(1);
+#endif
 }
 
-// Retorna 0 em sucesso, -1 se a ordem/largura não for suportada
-static inline int prbs_init(prbs_model_t *m, int order, int pb)
+static uint32_t cycles_now(void)
 {
+#ifdef HOST_TEST
+    return host_cycles();
+#elif defined(CSR_TIMER0_BASE)
+    timer0_update_value_write(1);
+    return 0xFFFFFFFFu - timer0_value_read();   // vira crescente
+#else
+    return 0;
+#endif
+}
+
+// ----------------------------------------------------------------------
+// Modelo golden do LFSR (taps idênticos ao lfsr_prbs.sv, ordens 3..63)
+// fb = XNOR(s[0], s[t1], s[t2], ...);  s = {fb, s[N-1:1]}
+// ----------------------------------------------------------------------
+typedef struct { uint8_t n; uint8_t t[5]; } taps_t;
+
+static const taps_t TAPS[64] = {
+    [3] = {1, {1}},
+    [4] = {1, {1}},
+    [5] = {1, {2}},
+    [6] = {1, {1}},
+    [7] = {1, {1}},
+    [8] = {3, {2, 3, 4}},
+    [9] = {1, {4}},
+    [10] = {1, {3}},
+    [11] = {1, {2}},
+    [12] = {3, {6, 8, 11}},
+    [13] = {3, {9, 10, 12}},
+    [14] = {3, {9, 11, 13}},
+    [15] = {1, {1}},
+    [16] = {3, {1, 3, 12}},
+    [17] = {1, {3}},
+    [18] = {1, {7}},
+    [19] = {3, {13, 17, 18}},
+    [20] = {1, {3}},
+    [21] = {1, {2}},
+    [22] = {1, {1}},
+    [23] = {1, {5}},
+    [24] = {3, {1, 2, 7}},
+    [25] = {1, {3}},
+    [26] = {3, {20, 24, 25}},
+    [27] = {3, {22, 25, 26}},
+    [28] = {1, {3}},
+    [29] = {1, {2}},
+    [30] = {3, {24, 26, 29}},
+    [31] = {1, {3}},
+    [32] = {3, {10, 30, 31}},
+    [33] = {1, {13}},
+    [34] = {3, {7, 32, 33}},
+    [35] = {1, {2}},
+    [36] = {1, {11}},
+    [37] = {5, {32, 33, 34, 35, 36}},
+    [38] = {3, {32, 33, 37}},
+    [39] = {1, {4}},
+    [40] = {3, {2, 19, 21}},
+    [41] = {1, {3}},
+    [42] = {3, {1, 22, 23}},
+    [43] = {3, {1, 5, 6}},
+    [44] = {3, {1, 26, 27}},
+    [45] = {3, {1, 3, 4}},
+    [46] = {3, {1, 20, 21}},
+    [47] = {1, {5}},
+    [48] = {3, {1, 27, 28}},
+    [49] = {1, {9}},
+    [50] = {3, {1, 26, 27}},
+    [51] = {3, {1, 15, 16}},
+    [52] = {1, {3}},
+    [53] = {3, {1, 15, 16}},
+    [54] = {3, {1, 36, 37}},
+    [55] = {1, {24}},
+    [56] = {3, {1, 21, 22}},
+    [57] = {1, {7}},
+    [58] = {1, {19}},
+    [59] = {3, {1, 21, 22}},
+    [60] = {1, {1}},
+    [61] = {3, {1, 15, 16}},
+    [62] = {3, {1, 56, 57}},
+    [63] = {1, {1}},};
+
+typedef struct {
+    uint64_t state, seed, period, counter;
+    int      order, pb;
+} prbs_t;
+
+static int prbs_init(prbs_t *m, int order, int pb)
+{
+    if (order < 3 || order > 63 || TAPS[order].n == 0) return -1;
     m->order   = order;
-    m->tap     = prbs_tap(order);
     m->pb      = pb;
     m->period  = (1ULL << order) - 1ULL;
     m->seed    = 1ULL << (order - 1);
     m->state   = m->seed;
     m->counter = 0;
-    return (m->tap < 0 || pb < 1 || pb > 64 || order > 63) ? -1 : 0;
+    return 0;
 }
 
-// Um passo serial: fb = XNOR(s[0], s[tap]); s = {fb, s[N-1:1]}
-static inline uint32_t prbs_step(uint64_t *s, int order, int tap)
+static uint32_t prbs_step(prbs_t *m, uint64_t *s)
 {
-    uint32_t fb = (uint32_t)(~((*s) ^ ((*s) >> tap)) & 1ULL);
-    *s = ((*s) >> 1) | ((uint64_t)fb << (order - 1));
+    uint64_t x = *s;
+    uint32_t fb = (uint32_t)(x & 1ULL);
+    for (int k = 0; k < TAPS[m->order].n; k++)
+        fb ^= (uint32_t)((x >> TAPS[m->order].t[k]) & 1ULL);
+    fb = (~fb) & 1u;
+    *s = (x >> 1) | ((uint64_t)fb << (m->order - 1));
     return fb;
 }
 
-// Gera o próximo lote (bit i do lote = i-ésimo bit gerado). Retorna 1 no Finish.
-static inline int prbs_next(prbs_model_t *m, uint64_t *bits)
+// Próximo lote em w[] (bit i do lote = bit i%32 da palavra i/32). Retorna 1 no Finish.
+static int prbs_next(prbs_t *m, uint32_t *w, int nwords)
 {
     uint64_t s = m->state;
-    uint64_t b = 0;
+    memset(w, 0, (size_t)nwords * sizeof(uint32_t));
     for (int i = 0; i < m->pb; i++)
-        b |= (uint64_t)prbs_step(&s, m->order, m->tap) << i;
-    *bits = b;
-
+        w[i >> 5] |= prbs_step(m, &s) << (i & 31);
     if (m->counter + (uint64_t)m->pb >= m->period) {
-        m->state   = m->seed;   // lfsr_prbs restaura a SEED ao fechar o período
+        m->state   = m->seed;
         m->counter = 0;
         return 1;
     }
@@ -80,233 +204,332 @@ static inline int prbs_next(prbs_model_t *m, uint64_t *bits)
     return 0;
 }
 
-// Amplitude 1D a partir do índice Gray: 2*bin - (L-1), escalada por 2^frac
-static inline int32_t gray_amp(uint32_t g, int levels, int frac)
+static uint32_t get_bits(const uint32_t *w, int pos, int n)
 {
-    uint32_t b = 0;
-    for (; g; g >>= 1) b ^= g;   // Gray -> binário (XOR prefixo)
-    return ((int32_t)(2 * b) - (levels - 1)) * (1 << frac);
+    uint32_t v = 0;
+    for (int i = 0; i < n; i++)
+        v |= ((w[(pos + i) >> 5] >> ((pos + i) & 31)) & 1u) << i;
+    return v;
 }
 
-// Símbolo esperado s de um lote (s = 0 nos bits menos significativos)
-static inline void expected_sym(uint64_t bits, int s, int bps, int is_qam, int frac,
-                                int16_t *ei, int16_t *eq)
+// Gray -> binário (XOR prefixo) e amplitude 2*bin - (L-1)
+static uint32_t gray2bin(uint32_t g)
 {
-    uint32_t sb = (uint32_t)((bits >> (s * bps)) & ((1ULL << bps) - 1ULL));
-    if (is_qam) {
-        int k = bps / 2;
-        int l = 1 << k;
-        *ei = (int16_t)gray_amp(sb >> k, l, frac);
-        *eq = (int16_t)gray_amp(sb & (uint32_t)(l - 1), l, frac);
-    } else {
-        *ei = (int16_t)gray_amp(sb, 1 << bps, frac);
-        *eq = 0;
+    uint32_t b = 0;
+    for (; g; g >>= 1) b ^= g;
+    return b;
+}
+
+static int16_t amp_of(uint32_t g, int levels)
+{
+    return (int16_t)(((int32_t)(2 * gray2bin(g)) - (levels - 1)) * (1 << FRAC_BITS));
+}
+
+// ----------------------------------------------------------------------
+// Configuração detectada
+// ----------------------------------------------------------------------
+typedef struct {
+    int nsym, bps, is_qam, sym_width, order;
+    int k1d, levels;       // bits e níveis por eixo
+    int pb, nwords;        // bits por lote e palavras de 32 bits
+    int m;
+} cfg_t;
+
+static int read_config(cfg_t *c)
+{
+    uint32_t info = REG_RD(ADDR_INFO);
+    c->nsym      = (int)(info & 0xFFu);
+    c->bps       = (int)((info >> 8) & 0x7Fu);
+    c->is_qam    = (int)((info >> 15) & 1u);
+    c->sym_width = (int)((info >> 16) & 0xFFu);
+    c->order     = (int)((info >> 24) & 0xFFu);
+    c->m         = 1 << c->bps;
+    c->k1d       = c->is_qam ? c->bps / 2 : c->bps;
+    c->levels    = 1 << c->k1d;
+    c->pb        = c->nsym * c->bps;
+    c->nwords    = (c->pb + 31) / 32;
+
+    printf("INFO = 0x%08lx\n", (unsigned long)info);
+    if (c->nsym < 1 || c->nsym > MAX_NSYM || c->bps < 1 || c->bps > 8 ||
+        (c->is_qam && (c->bps % 2)) || c->nwords > MAX_WORDS || c->levels > MAX_LEVELS ||
+        4 + c->nsym + c->nwords - 1 > 64) {
+        printf("ERRO: configuracao fora dos limites do demo (ou INFO invalido).\n");
+        return -1;
+    }
+    if (c->order < 3 || c->order > 63 || TAPS[c->order].n == 0) {
+        printf("ERRO: PRBS%d sem modelo golden (suportado: 3..63).\n", c->order);
+        return -1;
+    }
+    return 0;
+}
+
+// ----------------------------------------------------------------------
+// Estado da execução
+// ----------------------------------------------------------------------
+typedef struct {
+    uint32_t hist[MAX_LEVELS][MAX_LEVELS];  // [nível Q][nível I] (PAM: linha 0)
+    uint32_t batches, symbols, errors;
+    uint64_t bits_checked;
+    // Propriedades da sequência (apenas dentro de 1 período exato)
+    uint64_t ones, zeros, period_bits;
+    uint32_t cur_run, max_run1, max_run0;
+    uint32_t first_run;          // corrida inicial (para fechar o período em círculo)
+    int      cur_bit, first_bit, first_done;
+    int      full_period;
+} stats_t;
+
+static stats_t st;
+
+static void seq_stats(const cfg_t *c, const prbs_t *g, const uint32_t *w, int fin)
+{
+    // Bits deste lote que pertencem ao período (o último lote passa do período)
+    uint64_t take = (uint64_t)c->pb;
+    if (fin) take = g->period - st.period_bits;
+    for (uint64_t i = 0; i < take; i++) {
+        int b = (int)((w[i >> 5] >> (i & 31)) & 1u);
+        if (b) st.ones++; else st.zeros++;
+        if (st.period_bits + i == 0) {
+            st.first_bit = b;
+            st.cur_run   = 1;
+        } else if (b == st.cur_bit) {
+            st.cur_run++;
+        } else {
+            if (!st.first_done) { st.first_run = st.cur_run; st.first_done = 1; }
+            st.cur_run = 1;
+        }
+        st.cur_bit = b;
+        if (b && st.cur_run > st.max_run1) st.max_run1 = st.cur_run;
+        if (!b && st.cur_run > st.max_run0) st.max_run0 = st.cur_run;
+    }
+    st.period_bits += take;
+    if (fin) {
+        // A sequência é periódica: a última corrida continua na primeira
+        if (st.first_done && st.cur_bit == st.first_bit) {
+            uint32_t wrap = st.cur_run + st.first_run;
+            if (st.cur_bit && wrap > st.max_run1)  st.max_run1 = wrap;
+            if (!st.cur_bit && wrap > st.max_run0) st.max_run0 = wrap;
+        }
+        st.full_period = 1;
     }
 }
 
-// ---- Fim do modelo golden ----
-
-// --- Parâmetros do hardware (devem bater com o lfsr_wb_top) ---
-#ifndef TX_BASE
-#define TX_BASE      0x80000000u
-#endif
-#ifndef MOD_IS_QAM
-#define MOD_IS_QAM   1        // 1 = "qam", 0 = "pam"
-#endif
-#ifndef MOD_M
-#define MOD_M        16
-#endif
-#ifndef N_SYM
-#define N_SYM        8
-#endif
-#ifndef SYM_WIDTH
-#define SYM_WIDTH    16
-#endif
-#ifndef FRAC_BITS
-#define FRAC_BITS    0
-#endif
-#ifndef PRBS_ORDER
-#define PRBS_ORDER   7
-#endif
-
-// --- Derivados ---
-#define BPS           ((MOD_M >= 256) ? 8 : (MOD_M >= 128) ? 7 : (MOD_M >= 64) ? 6 : \
-                       (MOD_M >= 32)  ? 5 : (MOD_M >= 16)  ? 4 : (MOD_M >= 8)  ? 3 : \
-                       (MOD_M >= 4)   ? 2 : 1)
-#define PB            (N_SYM * BPS)
-#define N_PRBS_WORDS  ((PB + 31) / 32)
-
-// --- Mapa de registradores (índice de palavra) ---
-#define ADDR_DATA          0
-#define ADDR_CONFIG        1
-#define ADDR_STATUS        2
-#define ADDR_INFO          3
-#define ADDR_SYM_BASE      4
-#define ADDR_DATA_HI_BASE  (ADDR_SYM_BASE + N_SYM)
-
-#define STATUS_DONE    0x1u
-#define STATUS_FINISH  0x2u
-
-#define POLL_TIMEOUT    1000000u
-#define PRINT_BATCHES   2        // Quantos lotes imprimir por completo
-#define MAX_ERR_PRINTS  10
-
-#ifdef HOST_TEST
-uint32_t host_reg_read(uint32_t idx);
-void     host_reg_write(uint32_t idx, uint32_t val);
-#define REG_RD(i)     host_reg_read(i)
-#define REG_WR(i, v)  host_reg_write((i), (v))
-#else
-#define REG(i)        (*(volatile uint32_t *)(uintptr_t)(TX_BASE + 4u * (uint32_t)(i)))
-#define REG_RD(i)     REG(i)
-#define REG_WR(i, v)  (REG(i) = (v))
-#endif
-
-static void print_hex64(uint64_t v)
+// ----------------------------------------------------------------------
+// Desenho
+// ----------------------------------------------------------------------
+static void draw_constellation(const cfg_t *c)
 {
-    printf("0x%08lx%08lx", (unsigned long)(v >> 32), (unsigned long)(v & 0xFFFFFFFFu));
+    uint32_t maxv = 1;
+    for (int q = 0; q < MAX_LEVELS; q++)
+        for (int i = 0; i < MAX_LEVELS; i++)
+            if (st.hist[q][i] > maxv) maxv = st.hist[q][i];
+
+    if (c->is_qam) {
+        printf("\n  Constelacao %d-QAM (ocorrencias por ponto, eixo vertical = Q)\n\n", c->m);
+        for (int q = c->levels - 1; q >= 0; q--) {
+            printf(" %+4d |", (2 * q - (c->levels - 1)) << FRAC_BITS);
+            for (int i = 0; i < c->levels; i++)
+                printf("%6lu", (unsigned long)st.hist[q][i]);
+            printf("\n");
+        }
+        printf("      +");
+        for (int i = 0; i < c->levels; i++) printf("------");
+        printf("\n       ");
+        for (int i = 0; i < c->levels; i++) printf("%6d", (2 * i - (c->levels - 1)) << FRAC_BITS);
+        printf("   (I)\n");
+    } else {
+        printf("\n  Histograma %d-PAM (eixo I)\n\n", c->m);
+        for (int i = c->levels - 1; i >= 0; i--) {
+            int bar = (int)((st.hist[0][i] * 40u) / maxv);
+            printf(" %+4d | ", (2 * i - (c->levels - 1)) << FRAC_BITS);
+            for (int k = 0; k < bar; k++) putchar('#');
+            printf(" %lu\n", (unsigned long)st.hist[0][i]);
+        }
+    }
 }
 
-// Chamada pelo comando "helloc" do console da demo LiteX (main.c da demo).
-// Uso: cole este arquivo inteiro em demo/helloc.c.
-int tx_mod_test(void);
+static void draw_screen(const cfg_t *c, uint64_t period, uint32_t total_batches,
+                        uint32_t cyc_per_batch)
+{
+    printf("\033[H\033[J");   // cursor no topo + limpa a tela (ANSI)
+    printf("==================================================================\n");
+    printf(" TX paralelo: PRBS%d -> %d-%s | N_SYM=%d | %d bits/ciclo\n",
+           c->order, c->m, c->is_qam ? "QAM" : "PAM", c->nsym, c->pb);
+    printf("==================================================================\n");
+    printf(" Periodo PRBS       : %lu bits (%lu lotes)\n",
+           (unsigned long)period, (unsigned long)total_batches);
+    printf(" Lotes verificados  : %lu   Simbolos: %lu   Bits: %lu\n",
+           (unsigned long)st.batches, (unsigned long)st.symbols,
+           (unsigned long)st.bits_checked);
+    printf(" Erros vs. golden   : %lu %s\n", (unsigned long)st.errors,
+           st.errors ? "<<<<<< FALHA" : "(OK)");
+    if (cyc_per_batch)
+        printf(" Leitura pela CPU   : %lu ciclos/lote\n", (unsigned long)cyc_per_batch);
+    draw_constellation(c);
+    printf("\n (qualquer tecla interrompe)\n");
+}
+
+// ----------------------------------------------------------------------
+// Programa principal
+// ----------------------------------------------------------------------
+int tx_demo(void);
 void helloc(void);
 
 void helloc(void)
 {
-    tx_mod_test();
+    tx_demo();
 }
 
-int tx_mod_test(void)
+int tx_demo(void)
 {
+    cfg_t c;
+    prbs_t gold;
+    static uint32_t hw_w[MAX_WORDS], gold_w[MAX_WORDS];
+    static uint32_t sym_word[MAX_NSYM];
 
-    printf("\n=== Teste TX: LFSR PRBS%d -> %s-%d, N_SYM=%d (%d bits/ciclo) ===\n",
-           PRBS_ORDER, MOD_IS_QAM ? "QAM" : "PAM", MOD_M, N_SYM, PB);
+    printf("\n=== Demo TX: LFSR PRBS -> Modulador ===\n");
+    if (read_config(&c) != 0) return 1;
+    if (prbs_init(&gold, c.order, c.pb) != 0) return 1;
 
-    // 1. Confere a parametrização do hardware (também detecta erro de endereçamento)
-    uint32_t info     = REG_RD(ADDR_INFO);
-    uint32_t info_exp = ((uint32_t)PRBS_ORDER << 24) | ((uint32_t)SYM_WIDTH << 16) |
-                        ((uint32_t)BPS << 8) | (uint32_t)N_SYM;
-    if (info != info_exp) {
-        printf("ERRO: INFO = 0x%08lx, esperado 0x%08lx.\n", (unsigned long)info, (unsigned long)info_exp);
-        printf("      Verifique os parametros do lfsr_wb_top e o WB_BYTE_ADDR.\n");
-        return 1;
-    }
-    printf("INFO OK (0x%08lx)\n", (unsigned long)info);
+    memset(&st, 0, sizeof(st));
+    uint32_t total_batches = (uint32_t)((gold.period + (uint64_t)c.pb - 1) / (uint64_t)c.pb);
+    uint32_t run_batches   = total_batches < MAX_BATCHES ? total_batches : MAX_BATCHES;
+    uint32_t refresh       = run_batches / 40 ? run_batches / 40 : 1;   // ~40 quadros
+    uint32_t last_mask     = (c.pb % 32) ? ((1u << (c.pb % 32)) - 1u) : 0xFFFFFFFFu;
 
-    prbs_model_t gold;
-    if (prbs_init(&gold, PRBS_ORDER, PB) != 0) {
-        printf("ERRO: modelo golden nao suporta PRBS%d com %d bits/lote.\n", PRBS_ORDER, PB);
-        return 1;
-    }
-    const uint64_t pb_mask      = (PB == 64) ? ~0ULL : ((1ULL << PB) - 1ULL);
-    const uint32_t exp_batches  = (uint32_t)((gold.period + PB - 1) / PB);
+    cycles_init();
+    while (KEY_PRESSED()) { }                 // descarta teclas pendentes
 
-    // 2. Start
-    REG_WR(ADDR_CONFIG, 1u);
+    REG_WR(ADDR_CONFIG, 1u);                  // Start
+    uint32_t t0 = cycles_now();
+    int stopped = 0;
 
-    uint32_t n_batches = 0, n_err = 0;
-    int      finished  = 0;
-
-    for (;;) {
-        // 2a. Polling de Done
-        uint32_t st, timeout = POLL_TIMEOUT;
-        do {
-            st = REG_RD(ADDR_STATUS);
-        } while (!(st & STATUS_DONE) && --timeout);
+    while (st.batches < run_batches) {
+        // 1. Espera o lote
+        uint32_t s, timeout = POLL_TIMEOUT;
+        do { s = REG_RD(ADDR_STATUS); } while (!(s & STATUS_DONE) && --timeout);
         if (!timeout) {
-            printf("ERRO: timeout esperando Done no lote %lu (STATUS=0x%08lx)\n",
-                   (unsigned long)n_batches, (unsigned long)st);
-            n_err++;
+            printf("\nERRO: timeout esperando Done (lote %lu)\n", (unsigned long)st.batches);
+            st.errors++;
             break;
         }
 
-        // 2b. Símbolos
-        uint32_t sym_word[N_SYM];
-        for (int s = 0; s < N_SYM; s++)
-            sym_word[s] = REG_RD(ADDR_SYM_BASE + s);
+        // 2. Lê símbolos, palavras altas e DATA (por último: libera o próximo lote)
+        for (int k = 0; k < c.nsym; k++)
+            sym_word[k] = REG_RD(ADDR_SYM_BASE + k);
+        for (int w = 1; w < c.nwords; w++)
+            hw_w[w] = REG_RD(ADDR_SYM_BASE + c.nsym + w - 1);
+        hw_w[0] = REG_RD(ADDR_DATA);
+        hw_w[c.nwords - 1] &= last_mask;
 
-        // 2c. Bits brutos (DATA por último -> Auto-Clear do Done)
-        uint64_t hw_bits = 0;
-        for (int w = 1; w < N_PRBS_WORDS; w++)
-            hw_bits |= (uint64_t)REG_RD(ADDR_DATA_HI_BASE + w - 1) << (32 * w);
-        hw_bits |= (uint64_t)REG_RD(ADDR_DATA);
-
-        // 2d. Comparação com o modelo golden
-        uint64_t gold_bits;
-        int gold_fin = prbs_next(&gold, &gold_bits);
-
-        if ((hw_bits & pb_mask) != gold_bits) {
-            if (n_err < MAX_ERR_PRINTS) {
-                printf("ERRO lote %lu: DATA = ", (unsigned long)n_batches);
-                print_hex64(hw_bits);
-                printf(" esperado ");
-                print_hex64(gold_bits);
-                printf("\n");
+        // 3. Compara com o golden
+        int fin = prbs_next(&gold, gold_w, c.nwords);
+        for (int w = 0; w < c.nwords; w++) {
+            if (hw_w[w] != gold_w[w]) {
+                if (st.errors < MAX_ERR_PRINTS)
+                    printf("\nERRO lote %lu: DATA[%d] = 0x%08lx esperado 0x%08lx\n",
+                           (unsigned long)st.batches, w,
+                           (unsigned long)hw_w[w], (unsigned long)gold_w[w]);
+                st.errors++;
             }
-            n_err++;
         }
-
-        if (n_batches < PRINT_BATCHES) {
-            printf("Lote %lu  bits = ", (unsigned long)n_batches);
-            print_hex64(hw_bits);
-            printf("\n");
-        }
-
-        for (int s = 0; s < N_SYM; s++) {
-            int16_t hi = (int16_t)(sym_word[s] & 0xFFFFu);
-            int16_t hq = (int16_t)(sym_word[s] >> 16);
+        for (int k = 0; k < c.nsym; k++) {
+            int16_t hi = (int16_t)(sym_word[k] & 0xFFFFu);
+            int16_t hq = (int16_t)(sym_word[k] >> 16);
+            uint32_t sb = get_bits(gold_w, k * c.bps, c.bps);
+            uint32_t gi, gq;
             int16_t ei, eq;
-            expected_sym(gold_bits, s, BPS, MOD_IS_QAM, FRAC_BITS, &ei, &eq);
-
-            if (n_batches < PRINT_BATCHES)
-                printf("  sym[%d] = (%3d, %3d)\n", s, hi, hq);
-
+            if (c.is_qam) {
+                gi = sb >> c.k1d;
+                gq = sb & (uint32_t)(c.levels - 1);
+                ei = amp_of(gi, c.levels);
+                eq = amp_of(gq, c.levels);
+            } else {
+                gi = sb; gq = 0;
+                ei = amp_of(gi, c.levels);
+                eq = 0;
+            }
             if (hi != ei || hq != eq) {
-                if (n_err < MAX_ERR_PRINTS)
-                    printf("ERRO lote %lu sym[%d]: (%d, %d) esperado (%d, %d)\n",
-                           (unsigned long)n_batches, s, hi, hq, ei, eq);
-                n_err++;
+                if (st.errors < MAX_ERR_PRINTS)
+                    printf("\nERRO lote %lu sym[%d]: (%d,%d) esperado (%d,%d)\n",
+                           (unsigned long)st.batches, k, hi, hq, ei, eq);
+                st.errors++;
             }
+            // Histograma pela posição binária do ponto (eixo crescente)
+            st.hist[c.is_qam ? gray2bin(gq) : 0][gray2bin(gi)]++;
         }
 
-        n_batches++;
+        seq_stats(&c, &gold, gold_w, fin);
+        st.batches++;
+        st.symbols      += (uint32_t)c.nsym;
+        st.bits_checked += (uint64_t)c.pb;
 
-        if (st & STATUS_FINISH) {
-            if (!gold_fin) {
-                printf("ERRO: Finish do HW chegou antes do modelo (lote %lu)\n", (unsigned long)n_batches);
-                n_err++;
-            }
-            finished = 1;
-            break;
+        if ((s & STATUS_FINISH) && !fin) {
+            printf("\nERRO: Finish do hardware antes do modelo (lote %lu)\n",
+                   (unsigned long)st.batches);
+            st.errors++;
         }
-        if (n_batches > exp_batches) {
-            printf("ERRO: Finish nao chegou apos %lu lotes\n", (unsigned long)n_batches);
-            n_err++;
-            break;
+
+        // 4. Atualiza a tela
+        if (st.batches % refresh == 0 || fin) {
+            uint32_t dt = cycles_now() - t0;
+            draw_screen(&c, gold.period, total_batches, dt / st.batches);
         }
+
+        if (fin) break;
+        if (KEY_PRESSED()) { stopped = 1; break; }
     }
 
-    // 3. Resumo
-    uint32_t cfg = REG_RD(ADDR_CONFIG);
-    if (finished && (cfg & 1u)) {
-        printf("ERRO: Enable nao foi desligado apos o Finish\n");
-        n_err++;
-    }
-    if (finished && n_batches != exp_batches) {
-        printf("ERRO: %lu lotes recebidos, esperado %lu\n",
-               (unsigned long)n_batches, (unsigned long)exp_batches);
-        n_err++;
+    REG_WR(ADDR_CONFIG, 0u);                  // Para o gerador
+
+    // ------------------------------------------------------------------
+    // Resumo final
+    // ------------------------------------------------------------------
+    uint32_t dt  = cycles_now() - t0;
+    uint32_t cpb = st.batches ? dt / st.batches : 0;
+    draw_screen(&c, gold.period, total_batches, cpb);
+
+    printf("\n------------------------------------------------------------------\n");
+    printf(" Propriedades da sequencia PRBS%d", c.order);
+    if (st.full_period) {
+        // LFSR com realimentação XNOR: sequência complementar à m-sequence XOR
+        uint64_t half = 1ULL << (c.order - 1);
+        printf(" (periodo completo, %lu bits, realimentacao XNOR)\n", (unsigned long)st.period_bits);
+        printf("   Zeros : %lu (teoria 2^(N-1)   = %lu) %s\n", (unsigned long)st.zeros,
+               (unsigned long)half, st.zeros == half ? "OK" : "DIVERGE");
+        printf("   Uns   : %lu (teoria 2^(N-1)-1 = %lu) %s\n", (unsigned long)st.ones,
+               (unsigned long)(half - 1), st.ones == half - 1 ? "OK" : "DIVERGE");
+        printf("   Maior corrida de 0s: %lu (teoria N   = %d) %s\n", (unsigned long)st.max_run0,
+               c.order, st.max_run0 == (uint32_t)c.order ? "OK" : "DIVERGE");
+        printf("   Maior corrida de 1s: %lu (teoria N-1 = %d) %s\n", (unsigned long)st.max_run1,
+               c.order - 1, st.max_run1 == (uint32_t)(c.order - 1) ? "OK" : "DIVERGE");
+    } else {
+        printf(" (parcial: %lu de %lu bits)\n", (unsigned long)st.period_bits,
+               (unsigned long)gold.period);
+        printf("   Uns: %lu | Zeros: %lu | Maior corrida 1s: %lu | 0s: %lu\n",
+               (unsigned long)st.ones, (unsigned long)st.zeros,
+               (unsigned long)st.max_run1, (unsigned long)st.max_run0);
+        if (!stopped)
+            printf("   Periodo longo: demo limitado a %lu lotes.\n", (unsigned long)MAX_BATCHES);
     }
 
-    printf("--------------------------------------------------\n");
-    printf("Lotes: %lu | Simbolos: %lu | Erros: %lu\n",
-           (unsigned long)n_batches, (unsigned long)(n_batches * N_SYM), (unsigned long)n_err);
-    printf(n_err == 0 ? "*** TESTE PASSOU ***\n" : "*** TESTE FALHOU ***\n");
-
-    return (int)(n_err != 0);
+    uint64_t rate = (uint64_t)c.pb * (uint64_t)CLK_FREQ;
+    printf("\n Taxa do datapath (1 lote por ciclo): %d bits x %lu MHz = %lu.%03lu Gbps\n",
+           c.pb, (unsigned long)(CLK_FREQ / 1000000u),
+           (unsigned long)(rate / 1000000000ULL), (unsigned long)((rate / 1000000ULL) % 1000ULL));
+    printf("                                      %d simbolos x %lu MHz = %lu Msimb/s\n",
+           c.nsym, (unsigned long)(CLK_FREQ / 1000000u),
+           (unsigned long)((uint64_t)c.nsym * CLK_FREQ / 1000000ULL));
+    if (cpb)
+        printf(" Neste demo a CPU le cada lote: %lu ciclos/lote (ritmo da CPU).\n",
+               (unsigned long)cpb);
+    printf("------------------------------------------------------------------\n");
+    printf(st.errors == 0 ? " *** TESTE PASSOU *** (%lu lotes, %lu simbolos, 0 erros)\n"
+                          : " *** TESTE FALHOU *** (%lu lotes, %lu simbolos)\n",
+           (unsigned long)st.batches, (unsigned long)st.symbols);
+    if (st.errors) printf(" Erros: %lu\n", (unsigned long)st.errors);
+    return st.errors != 0;
 }
 
 #ifdef HOST_TEST
-int main(void) { return tx_mod_test(); }
+int main(void) { return tx_demo(); }
 #endif
