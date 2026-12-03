@@ -1,7 +1,8 @@
 // ----------------------------------------------------------------------
 // Firmware de demonstração: TX LFSR PRBS -> Modulador M-QAM / M-PAM
 // ----------------------------------------------------------------------
-// Uso: cole este arquivo inteiro em demo/helloc.c e rode "helloc" no console.
+// Fonte versionada em sim/firmware/helloc.c (a pasta sim/demo é recriada pelo LiteX).
+// Uso: cp firmware/helloc.c demo/helloc.c, recompile a demo e rode "helloc" no console.
 //
 // O firmware DETECTA a configuração do hardware pelo registrador INFO
 // (ordem do PRBS, QAM/PAM, bits por símbolo, N_SYM). Para trocar a

@@ -17,9 +17,8 @@ sim/.Xil/
 *.log
 *.str
 
-# --- Firmware gerado pela demo (sim/demo/helloc.c é versionado) ---
-sim/demo/*
-!sim/demo/helloc.c
+# --- Demo gerada pelo litex_bare_metal_demo (firmware versionado em sim/firmware/) ---
+sim/demo/
 
 # --- Python ---
 __pycache__/
