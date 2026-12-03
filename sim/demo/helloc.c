@@ -363,7 +363,7 @@ static void draw_screen(const cfg_t *c, uint64_t period, uint32_t total_batches,
     printf(" Erros vs. golden   : %lu %s\n", (unsigned long)st.errors,
            st.errors ? "<<<<<< FALHA" : "(OK)");
     if (cyc_per_batch)
-        printf(" Leitura pela CPU   : %lu ciclos/lote\n", (unsigned long)cyc_per_batch);
+        printf(" Leitura pela CPU   : %lu ciclos/lote (sem contar a impressao)\n", (unsigned long)cyc_per_batch);
     draw_constellation(c);
     printf("\n (qualquer tecla interrompe)\n");
 }
@@ -400,10 +400,11 @@ int tx_demo(void)
     while (KEY_PRESSED()) { }                 // descarta teclas pendentes
 
     REG_WR(ADDR_CONFIG, 1u);                  // Start
-    uint32_t t0 = cycles_now();
+    uint64_t busy = 0;                        // Ciclos gastos lendo/verificando (sem a tela)
     int stopped = 0;
 
     while (st.batches < run_batches) {
+        uint32_t tb = cycles_now();
         // 1. Espera o lote
         uint32_t s, timeout = POLL_TIMEOUT;
         do { s = REG_RD(ADDR_STATUS); } while (!(s & STATUS_DONE) && --timeout);
@@ -469,11 +470,11 @@ int tx_demo(void)
             st.errors++;
         }
 
-        // 4. Atualiza a tela
-        if (st.batches % refresh == 0 || fin) {
-            uint32_t dt = cycles_now() - t0;
-            draw_screen(&c, gold.period, total_batches, dt / st.batches);
-        }
+        busy += (uint64_t)(cycles_now() - tb);
+
+        // 4. Atualiza a tela (fora da medição: a impressão pela serial é lenta)
+        if (st.batches % refresh == 0 || fin)
+            draw_screen(&c, gold.period, total_batches, (uint32_t)(busy / st.batches));
 
         if (fin) break;
         if (KEY_PRESSED()) { stopped = 1; break; }
@@ -484,8 +485,7 @@ int tx_demo(void)
     // ------------------------------------------------------------------
     // Resumo final
     // ------------------------------------------------------------------
-    uint32_t dt  = cycles_now() - t0;
-    uint32_t cpb = st.batches ? dt / st.batches : 0;
+    uint32_t cpb = st.batches ? (uint32_t)(busy / st.batches) : 0;
     draw_screen(&c, gold.period, total_batches, cpb);
 
     printf("\n------------------------------------------------------------------\n");
