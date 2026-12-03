@@ -10,7 +10,9 @@ module modulator #(
     parameter int    M         = 16,    // Ordem da modulação (PAM: 2,4,8... | QAM: 4,16,64,256...)
     parameter int    N_SYM     = 8,     // Grau de paralelismo (símbolos por ciclo de clock)
     parameter int    SYM_WIDTH = 16,    // Largura dos símbolos I/Q (signed)
-    parameter int    FRAC_BITS = 0      // Bits fracionários (0 = inteiros exatos: -3, -1, +1, +3...)
+    parameter int    FRAC_BITS = 0,     // Bits fracionários (0 = inteiros exatos: -3, -1, +1, +3...)
+    parameter int    NORM_ENERGY = 0    // 1: escala a constelação para energia média unitária
+                                        //    (níveis * 2^FRAC_BITS / sqrt(Es)); sugestão FRAC_BITS = SYM_WIDTH-2
 )(
     input  logic                                    i_clk,
     input  logic                                    i_rst_n,
@@ -27,6 +29,9 @@ module modulator #(
     localparam int BITS_PER_SYM = $clog2(M);
     localparam int K_1D         = IS_QAM ? (BITS_PER_SYM / 2) : BITS_PER_SYM;
     localparam int L_1D         = (1 << K_1D); // Níveis por eixo (M no PAM, sqrt(M) no QAM)
+    // Energia média dos níveis inteiros, como fração ES_NUM/3:
+    //   QAM quadrada: Es = 2(M-1)/3   |   PAM: Es = (M^2-1)/3
+    localparam longint ES_NUM   = IS_QAM ? (2 * (M - 1)) : (M * M - 1);
 
     // --- Verificação de Parâmetros em Simulação ---
     // synthesis translate_off
@@ -39,6 +44,14 @@ module modulator #(
             $fatal(1, "[MODULATOR] QAM quadrado exige M = 4, 16, 64, 256... (recebido M=%0d).", M);
         if (N_SYM < 1)
             $fatal(1, "[MODULATOR] N_SYM=%0d deve ser maior ou igual a 1.", N_SYM);
+        if (NORM_ENERGY && (FRAC_BITS < 1 || FRAC_BITS > 20))
+            $fatal(1, "[MODULATOR] NORM_ENERGY exige 1 <= FRAC_BITS <= 20 (recebido %0d). Sugestao: SYM_WIDTH-2.", FRAC_BITS);
+        for (int g = 0; g < L_1D; g++) begin
+            longint v;
+            v = calc_lut_val_wide(g);
+            if (v > (2**(SYM_WIDTH-1) - 1) || v < -(2**(SYM_WIDTH-1)))
+                $fatal(1, "[MODULATOR] Nivel %0d nao cabe em SYM_WIDTH=%0d bits (aumente SYM_WIDTH ou reduza FRAC_BITS).", v, SYM_WIDTH);
+        end
     end
     // synthesis translate_on
 
@@ -54,15 +67,42 @@ module modulator #(
         return bin;
     endfunction
 
-    // Calcula a amplitude 1D simétrica: 2*b - (L_1D - 1), escalada para ponto fixo
-    function automatic logic signed [SYM_WIDTH-1:0] calc_lut_val(input int gray_idx);
-        int bin_idx;
-        int amp;
-        logic signed [SYM_WIDTH-1:0] res;
+    // Raiz quadrada inteira arredondada: round(sqrt(n / d)), só inteiros (sintetizável
+    // em elaboração no Vivado/Verilator, sem uso de real/$sqrt)
+    function automatic longint isqrt_round(input longint n, input longint d);
+        longint lo, hi, mid;
+        lo = 0;
+        hi = 1;
+        while (hi * hi * d <= n) hi = hi * 2;
+        // maior r com r^2 * d <= n
+        while (hi - lo > 1) begin
+            mid = (lo + hi) / 2;
+            if (mid * mid * d <= n) lo = mid;
+            else                    hi = mid;
+        end
+        // arredonda: sqrt(n/d) >= r + 0.5  <=>  (2r+1)^2 * d <= 4n
+        if ((2 * lo + 1) * (2 * lo + 1) * d <= 4 * n) lo = lo + 1;
+        return lo;
+    endfunction
+
+    // Amplitude 1D simétrica 2*b - (L_1D - 1), em ponto fixo (valor largo, sem truncar)
+    //   NORM_ENERGY = 0: amp * 2^FRAC_BITS
+    //   NORM_ENERGY = 1: round(amp * 2^FRAC_BITS / sqrt(Es)) = round(sqrt(3 * amp^2 * 4^FRAC_BITS / ES_NUM))
+    function automatic longint calc_lut_val_wide(input int gray_idx);
+        int     bin_idx;
+        longint amp, mag;
         bin_idx = gray_to_bin(gray_idx, K_1D);
         amp     = (2 * bin_idx) - (L_1D - 1);
-        res     = amp;
-        return (res <<< FRAC_BITS);
+        if (NORM_ENERGY == 0)
+            return amp * (64'sd1 <<< FRAC_BITS);
+        mag = isqrt_round(3 * amp * amp * (64'sd1 <<< (2 * FRAC_BITS)), ES_NUM);
+        return (amp < 0) ? -mag : mag;
+    endfunction
+
+    function automatic logic signed [SYM_WIDTH-1:0] calc_lut_val(input int gray_idx);
+        longint v;
+        v = calc_lut_val_wide(gray_idx);
+        return v[SYM_WIDTH-1:0];
     endfunction
 
     // --- Construção da LUT Compartilhada (Sintetizada como ROM/LUT combinacional) ---

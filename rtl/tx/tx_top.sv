@@ -17,7 +17,8 @@ module tx_top #(
     parameter int    M          = 16,
     parameter int    N_SYM      = 8,
     parameter int    SYM_WIDTH  = 16,
-    parameter int    FRAC_BITS  = 0
+    parameter int    FRAC_BITS  = 0,
+    parameter int    NORM_ENERGY = 0
 )(
     input  logic                                 i_clk,
     input  logic                                 i_rst_n,
@@ -59,7 +60,8 @@ module tx_top #(
         .M         (M),
         .N_SYM     (N_SYM),
         .SYM_WIDTH (SYM_WIDTH),
-        .FRAC_BITS (FRAC_BITS)
+        .FRAC_BITS (FRAC_BITS),
+        .NORM_ENERGY(NORM_ENERGY)
     ) uu_modulator (
         .i_clk   (i_clk),
         .i_rst_n (i_rst_n),

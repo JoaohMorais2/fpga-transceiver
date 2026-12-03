@@ -12,7 +12,7 @@
 // o_sym_valid e garante que o datapath gerou EXATAMENTE 1 lote por leitura.
 //
 // Parâmetros sobrescrevíveis no vsim com -G (ver sim/run.py):
-//   -GPRBS_ORDER=7 -GMOD_TYPE="qam" -GM=16 -GN_SYM=8 -GSYM_WIDTH=16 -GFRAC_BITS=0
+//   -GPRBS_ORDER=7 -GMOD_TYPE="qam" -GM=16 -GN_SYM=8 -GSYM_WIDTH=16 -GFRAC_BITS=0 -GNORM_ENERGY=0
 // ----------------------------------------------------------------------
 
 module lfsr_wb_top_tb;
@@ -24,6 +24,7 @@ module lfsr_wb_top_tb;
     parameter int    N_SYM        = 8;
     parameter int    SYM_WIDTH    = 16;
     parameter int    FRAC_BITS    = 0;
+    parameter int    NORM_ENERGY  = 0;     // 1: energia média unitária (use FRAC_BITS > 0)
     parameter int    WB_BYTE_ADDR = 0;
     parameter int    N_RUNS       = 2;     // Períodos PRBS completos a verificar
 
@@ -77,7 +78,8 @@ module lfsr_wb_top_tb;
         .M           (M),
         .N_SYM       (N_SYM),
         .SYM_WIDTH   (SYM_WIDTH),
-        .FRAC_BITS   (FRAC_BITS)
+        .FRAC_BITS   (FRAC_BITS),
+        .NORM_ENERGY (NORM_ENERGY)
     ) dut (
         .rst_i      (rst_n),
         .i_clk      (clk),
@@ -146,13 +148,23 @@ module lfsr_wb_top_tb;
         endfunction
     endclass
 
-    // Amplitude 1D a partir do índice Gray: decodificação por XOR prefixo
+    // Amplitude 1D a partir do índice Gray: decodificação por XOR prefixo.
+    // Com NORM_ENERGY, escala por 2^FRAC_BITS / sqrt(Es) em ponto flutuante
+    // (independente da conta inteira usada no RTL) e arredonda.
     function automatic logic signed [SYM_WIDTH-1:0] amp_of(int g);
-        int b;
-        int a;
+        int  b;
+        int  a;
+        real es, v;
         b = 0;
         for (int t = g; t != 0; t = t >> 1) b = b ^ t;
-        a = ((2 * b) - (L_1D - 1)) * (1 << FRAC_BITS);
+        a = (2 * b) - (L_1D - 1);
+        if (NORM_ENERGY) begin
+            es = IS_QAM ? (2.0 * (M - 1) / 3.0) : ((1.0 * M * M - 1.0) / 3.0);
+            v  = a * (2.0 ** FRAC_BITS) / $sqrt(es);
+            a  = (v >= 0.0) ? $rtoi(v + 0.5) : -$rtoi(-v + 0.5);
+        end else begin
+            a = a * (1 << FRAC_BITS);
+        end
         return a[SYM_WIDTH-1:0];
     endfunction
 
@@ -280,13 +292,14 @@ module lfsr_wb_top_tb;
         repeat (2) @(posedge clk);
 
         $display("------------------------------------------------------------");
-        $display("[TB] %s M=%0d N_SYM=%0d PRBS%0d -> %0d bits/ciclo, %0d lotes/periodo, %0d registradores",
-                 MOD_TYPE, M, N_SYM, PRBS_ORDER, PB, BATCHES_PER_RUN, REGISTER_NUM);
+        $display("[TB] %s M=%0d N_SYM=%0d PRBS%0d NORM=%0d FRAC=%0d -> %0d bits/ciclo, %0d lotes/periodo, %0d registradores",
+                 MOD_TYPE, M, N_SYM, PRBS_ORDER, NORM_ENERGY, FRAC_BITS, PB, BATCHES_PER_RUN, REGISTER_NUM);
         $display("------------------------------------------------------------");
 
         // 1. INFO
         wb_read(ADDR_INFO, rd);
-        exp_word = {8'(PRBS_ORDER), 8'(SYM_WIDTH), 1'(IS_QAM), 7'(BPS), 8'(N_SYM)};
+        exp_word = {8'(PRBS_ORDER), 4'(FRAC_BITS), 4'(SYM_WIDTH - 1), 1'(IS_QAM), 2'b00,
+                    1'(NORM_ENERGY), 4'(BPS), 8'(N_SYM)};
         if (rd !== exp_word) begin
             $error("[TB] INFO = 0x%08h, esperado 0x%08h", rd, exp_word);
             errors++;

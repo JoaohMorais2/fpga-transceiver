@@ -9,8 +9,9 @@
 //                                           a leitura faz Auto-Clear do Done.
 //  1                  CONFIG        R/W     [0] Enable (Start). Zerado pelo HW no Finish.
 //  2                  STATUS        R       [0] Done (lote pronto) | [1] Finish (2^N-1 atingido)
-//  3                  INFO          R       [7:0] N_SYM | [14:8] BITS_PER_SYM | [15] IS_QAM |
-//                                           [23:16] SYM_WIDTH | [31:24] PRBS_ORDER
+//  3                  INFO          R       [7:0] N_SYM | [11:8] BITS_PER_SYM | [12] NORM_ENERGY |
+//                                           [15] IS_QAM | [19:16] SYM_WIDTH-1 | [23:20] FRAC_BITS |
+//                                           [31:24] PRBS_ORDER
 //  4 .. 4+N_SYM-1     SYM[s]        R       {Q[s], I[s]}: Q nos 16 bits altos, I nos
 //                                           16 bits baixos (complemento de 2, sign-ext)
 //  4+N_SYM ..         DATA_HI[w]    R       Palavras extras do lote PRBS quando
@@ -32,6 +33,8 @@ module register_bank #(
     parameter integer BITS_PER_SYM = 4,
     parameter integer PRBS_ORDER   = 7,
     parameter integer IS_QAM       = 1,     // 1: QAM, 0: PAM (informado no INFO[15])
+    parameter integer FRAC_BITS    = 0,     // Informado no INFO[23:20]
+    parameter integer NORM_ENERGY  = 0,     // Informado no INFO[12]
     parameter integer PRBS_WIDTH   = N_SYM * BITS_PER_SYM
 )(
     // --- Interface com o Processador (CPU / Wishbone Shim) ---
@@ -67,11 +70,14 @@ module register_bank #(
     localparam integer PRBS_PAD_W = N_PRBS_WORDS * DATA_WIDTH;
 
     localparam logic [DATA_WIDTH-1:0] INFO_VALUE =
-        DATA_WIDTH'({8'(PRBS_ORDER), 8'(SYM_WIDTH), 1'(IS_QAM), 7'(BITS_PER_SYM), 8'(N_SYM)});
+        DATA_WIDTH'({8'(PRBS_ORDER), 4'(FRAC_BITS), 4'(SYM_WIDTH - 1), 1'(IS_QAM), 2'b00,
+                    1'(NORM_ENERGY), 4'(BITS_PER_SYM), 8'(N_SYM)});
 
     // --- Verificação de Parâmetros em Simulação ---
     // synthesis translate_off
     initial begin
+        if (FRAC_BITS > 15 || SYM_WIDTH > 16)
+            $fatal(1, "[REGISTER_BANK] INFO comporta FRAC_BITS <= 15 e SYM_WIDTH <= 16.");
         if (SYM_WIDTH > HALF_W)
             $fatal(1, "[REGISTER_BANK] SYM_WIDTH=%0d nao cabe em meia palavra (%0d bits) para empacotar {Q,I}.",
                    SYM_WIDTH, HALF_W);

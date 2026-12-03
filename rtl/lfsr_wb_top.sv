@@ -21,7 +21,8 @@ module lfsr_wb_top #(
     parameter integer M            = 16,
     parameter integer N_SYM        = 8,
     parameter integer SYM_WIDTH    = 16,
-    parameter integer FRAC_BITS    = 0
+    parameter integer FRAC_BITS    = 0,
+    parameter integer NORM_ENERGY  = 0       // 1: constelação com energia média unitária
 )(
     // --- Interface Wishbone Padrão ---
     input  logic                         rst_i,   // Ativo em zero (mesma convenção do wb_slave)
@@ -101,7 +102,8 @@ module lfsr_wb_top #(
         .M          (M),
         .N_SYM      (N_SYM),
         .SYM_WIDTH  (SYM_WIDTH),
-        .FRAC_BITS  (FRAC_BITS)
+        .FRAC_BITS  (FRAC_BITS),
+        .NORM_ENERGY(NORM_ENERGY)
     ) uu_lfsr_top (
         .i_clk       (i_clk),
         .i_rst_n     (rst_i),

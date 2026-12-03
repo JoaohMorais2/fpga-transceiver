@@ -62,7 +62,8 @@ from liteeth.frontend.etherbone import LiteEthEtherbone
 class LFSRWBTop(Module):
     """Wrapper para o acelerador 'lfsr_wb_top' escrito em SystemVerilog para FPGA."""
     def __init__(self, platform, clk_signal, data_width=32, addr_width=32, prbs_order=7,
-                 mod_type="qam", mod_m=16, n_sym=8, sym_width=16, frac_bits=0):
+                 mod_type="qam", mod_m=16, n_sym=8, sym_width=16, frac_bits=0,
+                 norm_energy=False):
         self.bus = wishbone.Interface(
             data_width=data_width,
             adr_width=addr_width
@@ -74,6 +75,10 @@ class LFSRWBTop(Module):
         self.sym_valid = Signal()
         self.sym_i     = Signal(n_sym * sym_width)
         self.sym_q     = Signal(n_sym * sym_width)
+
+        # Energia média unitária: ponto fixo Q2.(SYM_WIDTH-2) (Q2.14 para 16 bits)
+        if norm_energy:
+            frac_bits = sym_width - 2
 
         # Reset ativo baixo para os IPs SystemVerilog (rst_i / i_rst_n)
         rst_n = Signal()
@@ -91,6 +96,7 @@ class LFSRWBTop(Module):
             p_N_SYM=n_sym,
             p_SYM_WIDTH=sym_width,
             p_FRAC_BITS=frac_bits,
+            p_NORM_ENERGY = int(norm_energy),
 
             # Conecta explicitamente o clock do domínio sys da FPGA
             i_i_clk=clk_signal,
@@ -205,13 +211,15 @@ def main():
     parser.add_target_argument("--mod-type",     default="qam",             help="Modulação: qam ou pam.")
     parser.add_target_argument("--mod-m",        default=16, type=int,      help="Ordem M da modulação.")
     parser.add_target_argument("--n-sym",        default=8,  type=int,      help="Símbolos paralelos por ciclo.")
+    parser.add_target_argument("--norm-energy",  action="store_true",       help="Constelação com energia média unitária (Q2.14).")
     args = parser.parse_args()
 
     soc = BaseSoC(
         sys_clk_freq = args.sys_clk_freq,
         with_lfsr    = args.with_lfsr,
         lfsr_params  = dict(prbs_order=args.prbs_order, mod_type=args.mod_type,
-                            mod_m=args.mod_m, n_sym=args.n_sym),
+                            mod_m=args.mod_m, n_sym=args.n_sym,
+                            norm_energy=args.norm_energy),
         **parser.soc_argdict
     )
     

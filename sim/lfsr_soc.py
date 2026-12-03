@@ -46,7 +46,8 @@ from litescope import LiteScopeAnalyzer
 # LFSRWBTop -----------------------------------------------------------------------------------------
 class LFSRWBTop(Module):
     def __init__(self, platform, data_width=32, addr_width=32, prbs_order=7,
-                 mod_type="qam", mod_m=16, n_sym=8, sym_width=16, frac_bits=0):
+                 mod_type="qam", mod_m=16, n_sym=8, sym_width=16, frac_bits=0,
+                 norm_energy=False):
         # Interface Wishbone (addressing="word" padrão do LiteX -> WB_BYTE_ADDR=0)
         self.bus = wishbone.Interface(
             data_width=data_width,
@@ -60,6 +61,10 @@ class LFSRWBTop(Module):
         self.sym_valid = Signal()
         self.sym_i     = Signal(n_sym * sym_width)
         self.sym_q     = Signal(n_sym * sym_width)
+
+        # Energia média unitária: ponto fixo Q2.(SYM_WIDTH-2) (Q2.14 para 16 bits)
+        if norm_energy:
+            frac_bits = sym_width - 2
 
         # Reset ativo baixo para os IPs SystemVerilog (rst_i / i_rst_n)
         rst_n = Signal()
@@ -81,6 +86,7 @@ class LFSRWBTop(Module):
             p_N_SYM        = n_sym,
             p_SYM_WIDTH    = sym_width,
             p_FRAC_BITS    = frac_bits,
+            p_NORM_ENERGY = int(norm_energy),
 
             # Clock e reset
             i_i_clk=ClockSignal(),
@@ -299,6 +305,7 @@ def sim_args(parser):
     parser.add_argument("--mod-type",             default="qam",           help="Modulação: qam ou pam.")
     parser.add_argument("--mod-m",                default=16, type=int,    help="Ordem M da modulação.")
     parser.add_argument("--n-sym",                default=8,  type=int,    help="Símbolos paralelos por ciclo.")
+    parser.add_argument("--norm-energy",          action="store_true",     help="Constelação com energia média unitária (Q2.14).")
 
     # Debug/Waveform.
     parser.add_argument("--sim-debug",            action="store_true",     help="Add simulation debugging modules.")
@@ -373,6 +380,7 @@ def main():
             mod_type   = args.mod_type,
             mod_m      = args.mod_m,
             n_sym      = args.n_sym,
+            norm_energy = args.norm_energy,
         ),
         **soc_kwargs)
     if ram_boot_address is not None:

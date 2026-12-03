@@ -14,6 +14,7 @@
 //   2. Constelação em ASCII sendo preenchida lote a lote
 //   3. Verificação de cada bit e símbolo contra um modelo golden
 //   4. Propriedades da sequência PRBS (equilíbrio de 1s/0s, maiores corridas)
+//   5. Energia média dos símbolos (= 1,000 com --norm-energy)
 // Pressione qualquer tecla para interromper.
 // ----------------------------------------------------------------------
 #include <stdio.h>
@@ -30,7 +31,6 @@
 #ifndef TX_BASE
 #define TX_BASE        0x80000000u
 #endif
-#define FRAC_BITS      0          // FRAC_BITS do modulador (não informado no INFO)
 
 #define ADDR_DATA      0
 #define ADDR_CONFIG    1
@@ -213,7 +213,7 @@ static uint32_t get_bits(const uint32_t *w, int pos, int n)
     return v;
 }
 
-// Gray -> binário (XOR prefixo) e amplitude 2*bin - (L-1)
+// Gray -> binário (XOR prefixo)
 static uint32_t gray2bin(uint32_t g)
 {
     uint32_t b = 0;
@@ -221,16 +221,25 @@ static uint32_t gray2bin(uint32_t g)
     return b;
 }
 
-static int16_t amp_of(uint32_t g, int levels)
+// round(sqrt(n / d)) só com inteiros (o firmware não usa ponto flutuante)
+static uint64_t isqrt_round(uint64_t n, uint64_t d)
 {
-    return (int16_t)(((int32_t)(2 * gray2bin(g)) - (levels - 1)) * (1 << FRAC_BITS));
+    uint64_t lo = 0, hi = 1;
+    while (hi * hi * d <= n) hi <<= 1;
+    while (hi - lo > 1) {
+        uint64_t mid = (lo + hi) >> 1;
+        if (mid * mid * d <= n) lo = mid; else hi = mid;
+    }
+    if ((2 * lo + 1) * (2 * lo + 1) * d <= 4 * n) lo++;
+    return lo;
 }
 
 // ----------------------------------------------------------------------
 // Configuração detectada
 // ----------------------------------------------------------------------
 typedef struct {
-    int nsym, bps, is_qam, sym_width, order;
+    int nsym, bps, is_qam, sym_width, order, frac, norm;
+    uint64_t es_num;       // Es = es_num / 3 (energia média dos níveis inteiros)
     int k1d, levels;       // bits e níveis por eixo
     int pb, nwords;        // bits por lote e palavras de 32 bits
     int m;
@@ -239,20 +248,24 @@ typedef struct {
 static int read_config(cfg_t *c)
 {
     uint32_t info = REG_RD(ADDR_INFO);
+    // [7:0] N_SYM | [11:8] BPS | [12] NORM | [15] QAM | [19:16] SYM_WIDTH-1 | [23:20] FRAC | [31:24] PRBS
     c->nsym      = (int)(info & 0xFFu);
-    c->bps       = (int)((info >> 8) & 0x7Fu);
+    c->bps       = (int)((info >> 8) & 0xFu);
+    c->norm      = (int)((info >> 12) & 1u);
     c->is_qam    = (int)((info >> 15) & 1u);
-    c->sym_width = (int)((info >> 16) & 0xFFu);
+    c->sym_width = (int)((info >> 16) & 0xFu) + 1;
+    c->frac      = (int)((info >> 20) & 0xFu);
     c->order     = (int)((info >> 24) & 0xFFu);
     c->m         = 1 << c->bps;
     c->k1d       = c->is_qam ? c->bps / 2 : c->bps;
     c->levels    = 1 << c->k1d;
     c->pb        = c->nsym * c->bps;
     c->nwords    = (c->pb + 31) / 32;
+    c->es_num    = c->is_qam ? (uint64_t)(2 * (c->m - 1)) : (uint64_t)c->m * (uint64_t)c->m - 1u;
 
     printf("INFO = 0x%08lx\n", (unsigned long)info);
     if (c->nsym < 1 || c->nsym > MAX_NSYM || c->bps < 1 || c->bps > 8 ||
-        (c->is_qam && (c->bps % 2)) || c->nwords > MAX_WORDS || c->levels > MAX_LEVELS ||
+        (c->is_qam && (c->bps % 2)) || c->frac > 20 || c->nwords > MAX_WORDS || c->levels > MAX_LEVELS ||
         4 + c->nsym + c->nwords - 1 > 64) {
         printf("ERRO: configuracao fora dos limites do demo (ou INFO invalido).\n");
         return -1;
@@ -280,6 +293,43 @@ typedef struct {
 } stats_t;
 
 static stats_t st;
+
+// Nível esperado por índice Gray (lut_gray) e por posição crescente (lut_pos)
+static int32_t lut_gray[MAX_LEVELS], lut_pos[MAX_LEVELS];
+
+static void build_levels(const cfg_t *c)
+{
+    for (int b = 0; b < c->levels; b++) {
+        int32_t a = 2 * b - (c->levels - 1);
+        int32_t v;
+        if (c->norm) {
+            uint64_t a2  = (uint64_t)((int64_t)a * a);
+            uint64_t mag = isqrt_round(3u * a2 << (2 * c->frac), c->es_num);
+            v = a < 0 ? -(int32_t)mag : (int32_t)mag;
+        } else {
+            v = a * (1 << c->frac);
+        }
+        lut_pos[b] = v;
+    }
+    for (uint32_t g = 0; g < (uint32_t)c->levels; g++)
+        lut_gray[g] = lut_pos[gray2bin(g)];
+}
+
+// Imprime valor em ponto fixo com 3 casas decimais (sem printf de float)
+static void print_fx(int32_t v, int frac, int width)
+{
+    if (frac == 0) { printf("%*ld", width, (long)v); return; }
+    int neg = v < 0;
+    uint64_t a = (uint64_t)(neg ? -(int64_t)v : v);
+    uint64_t m = (a * 1000u + (1u << (frac - 1))) >> frac;   // milésimos, arredondado
+    char buf[16];
+    snprintf(buf, sizeof buf, "%s%lu.%03lu", neg ? "-" : "+",
+             (unsigned long)(m / 1000u), (unsigned long)(m % 1000u));
+    printf("%*s", width, buf);
+}
+
+// Energia média acumulada (soma de I^2 + Q^2 em ponto fixo)
+static uint64_t energy_sum;
 
 static void seq_stats(const cfg_t *c, const prbs_t *g, const uint32_t *w, int fin)
 {
@@ -325,23 +375,26 @@ static void draw_constellation(const cfg_t *c)
             if (st.hist[q][i] > maxv) maxv = st.hist[q][i];
 
     if (c->is_qam) {
+        int w = c->frac ? 7 : 6;
         printf("\n  Constelacao %d-QAM (ocorrencias por ponto, eixo vertical = Q)\n\n", c->m);
         for (int q = c->levels - 1; q >= 0; q--) {
-            printf(" %+4d |", (2 * q - (c->levels - 1)) << FRAC_BITS);
+            print_fx(lut_pos[q], c->frac, 7);
+            printf(" |");
             for (int i = 0; i < c->levels; i++)
-                printf("%6lu", (unsigned long)st.hist[q][i]);
+                printf("%*lu", w, (unsigned long)st.hist[q][i]);
             printf("\n");
         }
-        printf("      +");
-        for (int i = 0; i < c->levels; i++) printf("------");
-        printf("\n       ");
-        for (int i = 0; i < c->levels; i++) printf("%6d", (2 * i - (c->levels - 1)) << FRAC_BITS);
+        printf("        +");
+        for (int i = 0; i < c->levels; i++) printf(c->frac ? "-------" : "------");
+        printf("\n         ");
+        for (int i = 0; i < c->levels; i++) print_fx(lut_pos[i], c->frac, w);
         printf("   (I)\n");
     } else {
         printf("\n  Histograma %d-PAM (eixo I)\n\n", c->m);
         for (int i = c->levels - 1; i >= 0; i--) {
             int bar = (int)((st.hist[0][i] * 40u) / maxv);
-            printf(" %+4d | ", (2 * i - (c->levels - 1)) << FRAC_BITS);
+            print_fx(lut_pos[i], c->frac, 7);
+            printf(" | ");
             for (int k = 0; k < bar; k++) putchar('#');
             printf(" %lu\n", (unsigned long)st.hist[0][i]);
         }
@@ -355,6 +408,8 @@ static void draw_screen(const cfg_t *c, uint64_t period, uint32_t total_batches,
     printf("==================================================================\n");
     printf(" TX paralelo: PRBS%d -> %d-%s | N_SYM=%d | %d bits/ciclo\n",
            c->order, c->m, c->is_qam ? "QAM" : "PAM", c->nsym, c->pb);
+    printf(" Niveis: %s (Q%d.%d, %d bits)\n",
+           c->norm ? "energia media unitaria" : "inteiros", c->sym_width - c->frac, c->frac, c->sym_width);
     printf("==================================================================\n");
     printf(" Periodo PRBS       : %lu bits (%lu lotes)\n",
            (unsigned long)period, (unsigned long)total_batches);
@@ -363,6 +418,14 @@ static void draw_screen(const cfg_t *c, uint64_t period, uint32_t total_batches,
            (unsigned long)st.bits_checked);
     printf(" Erros vs. golden   : %lu %s\n", (unsigned long)st.errors,
            st.errors ? "<<<<<< FALHA" : "(OK)");
+    if (st.symbols) {
+        // Energia média = soma(I^2+Q^2) / (N * 4^frac), mostrada com 3 casas
+        uint64_t den = (uint64_t)st.symbols << (2 * c->frac);
+        uint64_t mil = (energy_sum * 1000u + den / 2) / den;
+        printf(" Energia media      : %lu.%03lu", (unsigned long)(mil / 1000u), (unsigned long)(mil % 1000u));
+        printf(c->norm ? " (alvo 1.000)\n" : " (teoria Es = %lu.%03lu)\n",
+               (unsigned long)(c->es_num / 3u), (unsigned long)((c->es_num % 3u) * 1000u / 3u));
+    }
     if (cyc_per_batch)
         printf(" Leitura pela CPU   : %lu ciclos/lote (sem contar a impressao)\n", (unsigned long)cyc_per_batch);
     draw_constellation(c);
@@ -392,6 +455,8 @@ int tx_demo(void)
     if (prbs_init(&gold, c.order, c.pb) != 0) return 1;
 
     memset(&st, 0, sizeof(st));
+    energy_sum = 0;
+    build_levels(&c);
     uint32_t total_batches = (uint32_t)((gold.period + (uint64_t)c.pb - 1) / (uint64_t)c.pb);
     uint32_t run_batches   = total_batches < MAX_BATCHES ? total_batches : MAX_BATCHES;
     uint32_t refresh       = run_batches / 40 ? run_batches / 40 : 1;   // ~40 quadros
@@ -443,13 +508,14 @@ int tx_demo(void)
             if (c.is_qam) {
                 gi = sb >> c.k1d;
                 gq = sb & (uint32_t)(c.levels - 1);
-                ei = amp_of(gi, c.levels);
-                eq = amp_of(gq, c.levels);
+                ei = (int16_t)lut_gray[gi];
+                eq = (int16_t)lut_gray[gq];
             } else {
                 gi = sb; gq = 0;
-                ei = amp_of(gi, c.levels);
+                ei = (int16_t)lut_gray[gi];
                 eq = 0;
             }
+            energy_sum += (uint64_t)((int64_t)hi * hi) + (uint64_t)((int64_t)hq * hq);
             if (hi != ei || hq != eq) {
                 if (st.errors < MAX_ERR_PRINTS)
                     printf("\nERRO lote %lu sym[%d]: (%d,%d) esperado (%d,%d)\n",

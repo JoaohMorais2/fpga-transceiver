@@ -28,6 +28,11 @@ CONFIGS = [
     {"MOD_TYPE": '"qam"', "M": 4,  "N_SYM": 4, "PRBS_ORDER": 9},   # 8 bits/ciclo
     {"MOD_TYPE": '"pam"', "M": 4,  "N_SYM": 1, "PRBS_ORDER": 7},   # 2 bits/ciclo
     {"MOD_TYPE": '"qam"', "M": 16, "N_SYM": 8, "PRBS_ORDER": 15, "N_RUNS": 1},
+    # Energia média unitária (Q2.14)
+    {"MOD_TYPE": '"qam"', "M": 16,  "N_SYM": 8, "PRBS_ORDER": 7, "NORM_ENERGY": 1, "FRAC_BITS": 14},
+    {"MOD_TYPE": '"qam"', "M": 64,  "N_SYM": 8, "PRBS_ORDER": 9, "NORM_ENERGY": 1, "FRAC_BITS": 14},
+    {"MOD_TYPE": '"qam"', "M": 256, "N_SYM": 4, "PRBS_ORDER": 9, "NORM_ENERGY": 1, "FRAC_BITS": 14},
+    {"MOD_TYPE": '"pam"', "M": 8,   "N_SYM": 4, "PRBS_ORDER": 7, "NORM_ENERGY": 1, "FRAC_BITS": 14},
 ]
 
 

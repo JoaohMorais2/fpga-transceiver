@@ -11,7 +11,8 @@ module lfsr_top #(
     parameter integer M          = 16,
     parameter integer N_SYM      = 8,
     parameter integer SYM_WIDTH  = 16,
-    parameter integer FRAC_BITS  = 0
+    parameter integer FRAC_BITS  = 0,
+    parameter integer NORM_ENERGY = 0
 )(
     // Sinais globais
     input  logic                         i_clk,
@@ -49,6 +50,8 @@ module lfsr_top #(
         .BITS_PER_SYM (BITS_PER_SYM),
         .PRBS_ORDER   (PRBS_ORDER),
         .IS_QAM       (IS_QAM),
+        .FRAC_BITS    (FRAC_BITS),
+        .NORM_ENERGY  (NORM_ENERGY),
         .PRBS_WIDTH   (PRBS_WIDTH)
     ) uu_register_bank (
         .i_clk         (i_clk),
@@ -74,7 +77,8 @@ module lfsr_top #(
         .M          (M),
         .N_SYM      (N_SYM),
         .SYM_WIDTH  (SYM_WIDTH),
-        .FRAC_BITS  (FRAC_BITS)
+        .FRAC_BITS  (FRAC_BITS),
+        .NORM_ENERGY(NORM_ENERGY)
     ) uu_tx_top (
         .i_clk       (i_clk),
         .i_rst_n     (i_rst_n),
