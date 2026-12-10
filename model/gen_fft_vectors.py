@@ -22,7 +22,7 @@ def write_mem(path, re, im, bits):
     """Uma palavra por linha: {im, re}, cada parte com `bits` bits (complemento de 2).
     Mesmo formato de fft_filter_ref.write_mem, sem depender do OptiCommPy."""
     m, w = (1 << bits) - 1, (2 * bits + 3) // 4
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         for r, i in zip(re, im):
             f.write(f"{((int(i) & m) << bits) | (int(r) & m):0{w}x}\n")
 
@@ -66,7 +66,7 @@ def main():
         write_mem(os.path.join(d, "tw.mem"), wr, wi, tb)
         write_mem(os.path.join(d, "in.mem"), xr.reshape(-1), xi.reshape(-1), db)
         write_mem(os.path.join(d, "out.mem"), yr.reshape(-1), yi.reshape(-1), db)
-        with open(os.path.join(d, "cfg.txt"), "w") as fh:
+        with open(os.path.join(d, "cfg.txt"), "w", encoding="utf-8") as fh:
             fh.write(f"N={n} DATA_BITS={db} TW_BITS={tb} DIT={dit} SCALE_MASK={mask} N_BLOCKS={N_BLOCKS}\n")
         n_sat = getattr(sat, "count", sat)
         print(f"{name:12s} N={n:5d} {'DIT' if dit else 'DIF'} dados={db} tw={tb} "
