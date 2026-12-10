@@ -6,6 +6,8 @@
 #   python run.py                      -> regressão em console (todas as configs de CONFIGS)
 #   python run.py --gui                -> abre a GUI com a primeira config
 #   python run.py --block modulator    -> roda outro testbench (tb/<block>_tb.sv), config default
+#   python run.py --block fft_r2sdf    -> FFT/IFFT R2SDF, uma config por pasta em tb/vectors/
+#                                         (vetores gerados por model/gen_fft_vectors.py)
 
 import os
 import sys
@@ -18,7 +20,7 @@ if "--block" in sys.argv:
 
 # Raiz do repositório = pasta acima de sim/ (evita compilar a cópia duplicada sim/rtl/)
 ROOT     = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-src_dirs = [os.path.join(ROOT, d) for d in ["rtl", os.path.join("rtl", "tx"), os.path.join("rtl", "bus")]]
+src_dirs = [os.path.join(ROOT, d) for d in ["rtl", os.path.join("rtl", "tx"), os.path.join("rtl", "bus"), os.path.join("rtl", "dsp")]]
 tb_dir   = os.path.join(ROOT, "tb")
 
 # Configurações da regressão (generics -G repassados ao vsim)
@@ -34,6 +36,25 @@ CONFIGS = [
     {"MOD_TYPE": '"qam"', "M": 256, "N_SYM": 4, "PRBS_ORDER": 9, "NORM_ENERGY": 1, "FRAC_BITS": 14},
     {"MOD_TYPE": '"pam"', "M": 8,   "N_SYM": 4, "PRBS_ORDER": 7, "NORM_ENERGY": 1, "FRAC_BITS": 14},
 ]
+
+
+# FFT R2SDF: uma config por pasta de vetores (cfg.txt traz os parâmetros)
+def fft_configs():
+    vec_root = os.path.join(tb_dir, "vectors")
+    cfgs = []
+    if os.path.isdir(vec_root):
+        for name in sorted(os.listdir(vec_root)):
+            cfg_file = os.path.join(vec_root, name, "cfg.txt")
+            if not os.path.exists(cfg_file):
+                continue
+            with open(cfg_file) as f:
+                cfg = dict(kv.split("=") for kv in f.read().split())
+            cfg["VEC_DIR"] = '"' + os.path.join(vec_root, name).replace(os.sep, "/") + '"'
+            cfgs.append(cfg)
+    if not cfgs:
+        print("[ERROR] Nenhum vetor em tb/vectors/. Rode: python ../model/gen_fft_vectors.py")
+        sys.exit(1)
+    return cfgs
 
 
 def run(cmd):
@@ -104,7 +125,12 @@ def main():
     compile_rtl(src_dirs)
     compile_testbench(tb_dir, block)
 
-    configs = CONFIGS if block == "lfsr_wb_top" else [{}]
+    if block == "lfsr_wb_top":
+        configs = CONFIGS
+    elif block == "fft_r2sdf":
+        configs = fft_configs()
+    else:
+        configs = [{}]
 
     if "--gui" in sys.argv:
         run_simulation_gui(block, configs[0])

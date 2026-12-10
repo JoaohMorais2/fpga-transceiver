@@ -66,3 +66,17 @@ Por isso o modelo usa `rrcFilterTaps` com o eixo exato por padrão (`--pulse exa
   `demodulateGray`/BER do OptiCommPy, é preciso alinhar os mapeamentos.
 - O `prbsGenerator` do OptiCommPy usa XOR e outra convenção de taps; o `lfsr_prbs.sv`
   usa XNOR. As sequências são diferentes (ambas de comprimento máximo).
+
+## RTL da FFT (rtl/dsp/)
+
+| Arquivo | Papel |
+|---|---|
+| `sdf_stream.py` | Emulador ciclo a ciclo da FFT/IFFT R2SDF: a especificação que o RTL transcreve. O autoteste confere com `fxp_fft.py` bit a bit (N = 8, 64, 256; DIF e DIT; várias máscaras de escala). |
+| `gen_fft_vectors.py` | Gera `tb/vectors/<config>/` (tw.mem, in.mem, out.mem, cfg.txt) para `tb/fft_r2sdf_tb.sv`. Não depende do OptiCommPy. |
+
+Regressão no QuestaSim (a partir de `sim/`):
+
+```
+python ../model/gen_fft_vectors.py   # só se mudar CONFIGS
+python run.py --block fft_r2sdf
+```
