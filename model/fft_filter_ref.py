@@ -197,7 +197,7 @@ def to_hex(v, bits):
 
 def write_mem(path, re, im, bits):
     """Uma palavra por linha: {im, re}, cada parte com `bits` bits (complemento de 2)."""
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         for r, i in zip(re, im):
             f.write(to_hex((int(i) & ((1 << bits) - 1)) << bits | (int(r) & ((1 << bits) - 1)), 2 * bits) + "\n")
 
@@ -379,7 +379,7 @@ def main():
     n_vec = min(len(xr), 8 * st["hop"])
     write_mem(os.path.join(args.out, "vec_in.mem"), xr[:n_vec], xi[:n_vec], 16)
     write_mem(os.path.join(args.out, "vec_out.mem"), yr[:n_vec], yi[:n_vec], data_bits)
-    with open(os.path.join(args.out, "fft_filter_params.svh"), "w") as f:
+    with open(os.path.join(args.out, "fft_filter_params.svh"), "w", encoding="utf-8") as f:
         f.write("// Gerado por model/fft_filter_ref.py — não editar à mão\n")
         f.write(f"localparam int NFFT       = {nfft};\n")
         f.write(f"localparam int NTAPS      = {K};\n")
@@ -428,7 +428,7 @@ def main():
     except Exception as e:  # pragma: no cover
         say(f"(figuras não geradas: {e})")
 
-    with open(os.path.join(args.out, "report.md"), "w") as f:
+    with open(os.path.join(args.out, "report.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(rep) + "\n")
     print(f"\nRelatório: {os.path.join(args.out, 'report.md')}")
 
